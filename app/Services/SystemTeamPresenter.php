@@ -4,6 +4,10 @@ namespace App\Services;
 
 final class SystemTeamPresenter
 {
+    public function __construct(
+        private readonly SystemTeamDamage $teamDamage
+    ) {}
+
     /**
      * @param  array<int, int>  $teamIds
      * @param  array<int, array<string, mixed>>  $snapshots
@@ -15,14 +19,16 @@ final class SystemTeamPresenter
         array $teamIds,
         array $snapshots,
         array $borrows,
-        ?array $accountRoles = null
+        ?array $accountRoles = null,
+        ?int $difficulty = null
     ): array {
         return array_map(
             fn (int $teamId): array => $this->presentTeam(
                 $teamId,
                 $snapshots,
                 $borrows,
-                $accountRoles
+                $accountRoles,
+                $difficulty
             ),
             $teamIds
         );
@@ -38,7 +44,8 @@ final class SystemTeamPresenter
         int $teamId,
         array $snapshots,
         array $borrows,
-        ?array $accountRoles = null
+        ?array $accountRoles = null,
+        ?int $difficulty = null
     ): array {
         $team = $snapshots[$teamId];
         $roles = [];
@@ -69,7 +76,7 @@ final class SystemTeamPresenter
             ];
         }
 
-        return [
+        $presented = [
             'id' => $teamId,
             'boss' => (int) $team['boss'],
             'damage' => (int) $team['damage'],
@@ -82,5 +89,15 @@ final class SystemTeamPresenter
             'stage' => (int) $team['stage'],
             'link' => $team['links'],
         ];
+
+        if ($difficulty !== null) {
+            $damageByDifficulty = $this->teamDamage->byDifficulty($team);
+            $presented['damage'] = (int) (
+                $damageByDifficulty[$difficulty] ?? $presented['damage']
+            );
+            $presented['team_damage'] = (int) $team['damage'];
+        }
+
+        return $presented;
     }
 }

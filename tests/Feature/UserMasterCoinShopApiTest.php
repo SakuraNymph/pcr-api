@@ -47,28 +47,44 @@ class UserMasterCoinShopApiTest extends TestCase
         Sanctum::actingAs($this->user);
     }
 
-    public function test_user_roles_are_fes_first_and_stably_sorted_with_avatar_urls(): void
+    public function test_user_roles_reverse_fes_group_and_keep_non_fes_first_with_avatar_urls(): void
     {
         $this->getJson('/api/user/master-coin-shop/roles')
             ->assertOk()
             ->assertJsonCount(4, 'data')
-            ->assertJsonPath('data.0.id', 102)
+            ->assertJsonPath('data.0.id', 101)
             ->assertJsonPath('data.0.type', 1)
-            ->assertJsonPath('data.0.name', 'FES 角色二')
+            ->assertJsonPath('data.0.name', 'FES 角色一')
             ->assertJsonPath(
                 'data.0.image_url',
-                url('images/roles/602.webp')
+                url('images/roles/301.webp')
             )
-            ->assertJsonPath('data.1.id', 101)
+            ->assertJsonPath('data.1.id', 102)
             ->assertJsonPath('data.1.type', 1)
+            ->assertJsonPath('data.1.name', 'FES 角色二')
             ->assertJsonPath(
                 'data.1.image_url',
-                url('images/roles/301.webp')
+                url('images/roles/602.webp')
             )
             ->assertJsonPath('data.2.id', 202)
             ->assertJsonPath('data.2.type', 2)
             ->assertJsonPath('data.3.id', 201)
             ->assertJsonPath('data.3.type', 2);
+    }
+
+    public function test_new_fes_role_is_last_in_fes_group_for_user(): void
+    {
+        $this->createGameRole(103, 'FES 角色三', null, 303);
+        $this->configureShopRole(103, 1, 3);
+
+        $this->getJson('/api/user/master-coin-shop/roles')
+            ->assertOk()
+            ->assertJsonCount(5, 'data')
+            ->assertJsonPath('data.0.id', 101)
+            ->assertJsonPath('data.1.id', 102)
+            ->assertJsonPath('data.2.id', 103)
+            ->assertJsonPath('data.3.id', 202)
+            ->assertJsonPath('data.4.id', 201);
     }
 
     public function test_null_coin_is_returned_as_empty_array(): void

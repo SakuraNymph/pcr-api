@@ -6,6 +6,7 @@ use App\Exceptions\MasterCoinShopException;
 use App\Models\GameRole;
 use App\Models\MasterCoinShopRole;
 use App\Models\UserRolePool;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
@@ -235,17 +236,26 @@ class MasterCoinShopService
     /**
      * 获取用户端可选的全部系统大师币角色。
      *
-     * FES 始终排在非 FES 前面；组内使用商店排序值和记录 ID 保证顺序稳定。
+     * FES 始终排在非 FES 前面。管理端按 sort_order 倒序展示，
+     * 用户端 FES 组内反向展示，使新增角色位于 FES 末尾；
+     * 非 FES 组仍保持新增角色在前。
      */
     public function userRoles(): Collection
     {
-        return MasterCoinShopRole::query()
-            ->with('gameRole')
-            ->whereHas('gameRole')
-            ->orderBy('type')
+        $fesRoles = $this->userShopRolesQuery()
+            ->where('type', self::TYPE_FES)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        $nonFesRoles = $this->userShopRolesQuery()
+            ->where('type', self::TYPE_NON_FES)
             ->orderByDesc('sort_order')
             ->orderByDesc('id')
-            ->get()
+            ->get();
+
+        return $fesRoles
+            ->concat($nonFesRoles)
             ->map(function (MasterCoinShopRole $shopRole): array {
                 $gameRole = $shopRole->gameRole;
 
@@ -257,6 +267,13 @@ class MasterCoinShopService
                 ];
             })
             ->values();
+    }
+
+    private function userShopRolesQuery(): Builder
+    {
+        return MasterCoinShopRole::query()
+            ->with('gameRole')
+            ->whereHas('gameRole');
     }
 
     /**

@@ -11,6 +11,7 @@ class Team extends Model
 
     protected $fillable = [
         'stage',
+        'blade_type',
         'source_team_id',
         'uid',
         'boss',
@@ -26,6 +27,7 @@ class Team extends Model
     protected $casts = [
         'id' => 'integer',
         'stage' => 'integer',
+        'blade_type' => 'integer',
         'source_team_id' => 'integer',
         'uid' => 'integer',
         'boss' => 'integer',
@@ -35,6 +37,12 @@ class Team extends Model
         'atk_value' => 'integer',
         'import_timestamp' => 'integer',
     ];
+
+    /** 整刀 */
+    public const BLADE_FULL = 1;
+
+    /** 尾刀 */
+    public const BLADE_TAIL = 2;
 
     /**
      * 作业中的角色

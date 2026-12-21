@@ -338,7 +338,7 @@ class TeamApiTest extends TestCase
         );
     }
 
-    public function test_difficulties_one_through_four_use_mode_one_and_five_uses_mode_two(): void
+    public function test_all_difficulties_share_one_team_and_keep_first_mode(): void
     {
         foreach ([1, 2, 3, 4] as $difficulty) {
             $payload = $this->batchPayload(
@@ -366,19 +366,11 @@ class TeamApiTest extends TestCase
         $manual['records'][0]['difficulty'] = 5;
         $this->postJson('/api/admin/game/teams', $manual)->assertOk();
 
-        $this->assertDatabaseCount('teams', 2);
-        $this->assertDatabaseHas('teams', ['mode' => 2, 'damage' => 8000]);
+        $this->assertDatabaseCount('teams', 1);
+        $this->assertDatabaseCount('team_links', 5);
+        $this->assertDatabaseHas('teams', ['mode' => 1, 'damage' => 8000]);
         $this->assertDatabaseHas('team_signature_locks', ['mode' => 1]);
-        $this->assertDatabaseHas('team_signature_locks', ['mode' => 2]);
-
-        $this->getJson('/api/admin/game/teams?mode=1')
-            ->assertOk()
-            ->assertJsonCount(4, 'data.data')
-            ->assertJsonPath('data.data.0.mode', 1);
-        $this->getJson('/api/admin/game/teams?mode=2')
-            ->assertOk()
-            ->assertJsonCount(1, 'data.data')
-            ->assertJsonPath('data.data.0.mode', 2);
+        $this->assertDatabaseMissing('team_signature_locks', ['mode' => 2]);
     }
 
     public function test_same_signature_from_previous_month_creates_a_new_team_and_lock(): void
@@ -396,7 +388,10 @@ class TeamApiTest extends TestCase
             $this->assertDatabaseCount('team_signature_locks', 3);
             $this->assertDatabaseHas('team_signature_locks', ['year_month' => '2026-10']);
             $this->assertDatabaseHas('team_signature_locks', ['year_month' => '2026-11']);
-            $this->assertDatabaseHas('team_signature_locks', ['year_month' => '0000-00', 'mode' => 0]);
+            $this->assertDatabaseHas('team_signature_locks', [
+                'year_month' => '0000-00',
+                'mode' => 0,
+            ]);
         } finally {
             Carbon::setTestNow();
         }
@@ -666,9 +661,9 @@ class TeamApiTest extends TestCase
         $manualPayload['records'][0]['difficulty'] = 5;
         $this->postJson('/api/admin/game/teams', $manualPayload)->assertOk();
 
-        $this->assertDatabaseCount('teams', 2);
+        $this->assertDatabaseCount('teams', 1);
         $this->assertDatabaseCount('team_links', 2);
-        $this->assertDatabaseCount('team_signature_locks', 3);
+        $this->assertDatabaseCount('team_signature_locks', 2);
         $this->assertDatabaseHas('team_signature_locks', [
             'year_month' => '0000-00',
             'mode' => 0,
@@ -708,7 +703,7 @@ class TeamApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.count', 2);
 
-        $this->assertDatabaseCount('teams', 2);
+        $this->assertDatabaseCount('teams', 1);
         $this->assertDatabaseCount('team_links', 2);
         $this->assertRoleUseTimes([
             101 => 1,
@@ -1045,6 +1040,7 @@ class TeamApiTest extends TestCase
         Schema::create('teams', function (Blueprint $table): void {
             $table->increments('id');
             $table->unsignedTinyInteger('stage');
+            $table->unsignedTinyInteger('blade_type')->default(1);
             $table->unsignedInteger('source_team_id')->nullable();
             $table->unsignedInteger('uid')->default(0);
             $table->unsignedTinyInteger('boss');
@@ -1074,6 +1070,7 @@ class TeamApiTest extends TestCase
             $table->string('author', 32);
             $table->unsignedTinyInteger('difficulty');
             $table->unsignedInteger('damage');
+            $table->unsignedSmallInteger('tail_time')->nullable();
             $table->unsignedTinyInteger('status')->default(1);
             $table->string('note', 255)->nullable();
         });
@@ -1085,7 +1082,8 @@ class TeamApiTest extends TestCase
             $table->unsignedTinyInteger('mode');
             $table->unsignedTinyInteger('stage');
             $table->unsignedTinyInteger('boss');
-            $table->unique(['year_month', 'team_key', 'mode', 'stage', 'boss']);
+            $table->unsignedTinyInteger('blade_type')->default(1);
+            $table->unique(['year_month', 'team_key', 'stage', 'boss', 'blade_type']);
         });
     }
 

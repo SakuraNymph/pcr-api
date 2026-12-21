@@ -53,3 +53,7 @@ database/migrations/*
 !database/seeders/
 database/seeders/*
 !database/seeders/FeedbackManagementSeeder.php
+!database/imports/
+database/imports/*
+!database/imports/import_bosses_from_clan_battle_boss.sql
+!database/imports/sync_boss_images.ps1

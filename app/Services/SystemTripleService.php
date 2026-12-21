@@ -33,7 +33,8 @@ class SystemTripleService
         private readonly SystemTeamContextService $teamContext,
         private readonly SystemTeamSourceService $teamSource,
         private readonly SystemHitFilters $hitFilters,
-        private readonly SystemTeamPresenter $teamPresenter
+        private readonly SystemTeamPresenter $teamPresenter,
+        private readonly SystemTeamDamage $teamDamage
     ) {}
 
     /**
@@ -114,7 +115,8 @@ class SystemTripleService
         return $this->presentAccountResults(
             $results,
             $snapshots,
-            $accountRoles
+            $accountRoles,
+            $difficulty
         );
     }
 
@@ -149,7 +151,11 @@ class SystemTripleService
         return array_map(
             fn (array $teamIds): array => $this->presentCombination(
                 $teamIds,
-                $snapshots
+                $snapshots,
+                false,
+                null,
+                null,
+                $difficulty
             ),
             $teamIdsList
         );
@@ -184,9 +190,16 @@ class SystemTripleService
      * }  $state
      * @return array<int, array<int, int>>
      */
-    public function buildCombinationsForState(array $state): array
+    public function buildCombinationsForState(
+        array $state,
+        ?int $difficulty = null
+    ): array
     {
-        return $this->makeCombinations(array_values($state['snapshots']));
+        return $this->makeCombinations(
+            array_values($state['snapshots']),
+            false,
+            $difficulty
+        );
     }
 
     /**
@@ -225,8 +238,7 @@ class SystemTripleService
         array $bossMap = [],
         int $atkType = 0,
         array $lockedIds = [],
-        array $hiddenIds = [],
-        int $mode = 0
+        array $hiddenIds = []
     ): array {
         [$startOfMonth, $startOfNextMonth] = $this->teamContext->monthRange(
             false
@@ -237,14 +249,6 @@ class SystemTripleService
             $startOfMonth,
             $startOfNextMonth
         );
-
-        if ($mode > 0) {
-            $teams = $teams
-                ->filter(
-                    static fn (Team $team): bool => (int) $team->mode === $mode
-                )
-                ->values();
-        }
 
         $sourceLinksByTeamId = $this->teamContext->queryUserSourceLinks(
             $teams
@@ -565,7 +569,8 @@ class SystemTripleService
     private function presentAccountResults(
         array $results,
         array $snapshots,
-        array $accountRoles
+        array $accountRoles,
+        int $difficulty = 0
     ): array {
         $presented = [];
 
@@ -592,7 +597,8 @@ class SystemTripleService
                 $snapshots,
                 false,
                 $borrows,
-                $accountRoles
+                $accountRoles,
+                $difficulty
             );
         }
 
@@ -635,7 +641,8 @@ class SystemTripleService
      */
     private function makeCombinations(
         array $teams,
-        bool $strictBorrowRules = false
+        bool $strictBorrowRules = false,
+        ?int $difficulty = null
     ): array {
         $count = count($teams);
         $pairCompatible = [];
@@ -707,7 +714,14 @@ class SystemTripleService
 
                     foreach ($teamIds as $teamId) {
                         $boss = (int) $groupById[$teamId]['boss'];
-                        $score += (int) $groupById[$teamId]['damage']
+                        $damage = $difficulty === null
+                            ? (int) $groupById[$teamId]['damage']
+                            : (int) (
+                                $this->teamDamage->byDifficulty(
+                                    $groupById[$teamId]
+                                )[$difficulty] ?? 0
+                            );
+                        $score += $damage
                             * (self::MULTIPLIER_RATES[$boss] ?? 0);
                     }
 
@@ -904,7 +918,8 @@ class SystemTripleService
         array $snapshots,
         bool $strictBorrowRules = false,
         ?array $borrows = null,
-        ?array $accountRoles = null
+        ?array $accountRoles = null,
+        ?int $difficulty = null
     ): array {
         $borrows ??= $strictBorrowRules
             ? $this->assignStrictBorrow($teamIds, $snapshots)
@@ -913,7 +928,8 @@ class SystemTripleService
             $teamIds,
             $snapshots,
             $borrows,
-            $accountRoles
+            $accountRoles,
+            $difficulty
         );
     }
 

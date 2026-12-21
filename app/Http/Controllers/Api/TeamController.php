@@ -28,7 +28,7 @@ class TeamController extends Controller
             'month' => ['nullable', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'stage' => ['nullable', 'integer', 'between:1,5'],
             'boss' => ['nullable', 'integer', 'between:1,5'],
-            'mode' => ['nullable', 'integer', Rule::in([1, 2])],
+            'blade_type' => ['nullable', 'integer', Rule::in([1, 2])],
             'difficulty' => ['nullable', 'integer', 'between:1,5'],
             'author' => ['nullable', 'string', 'max:32'],
             'atk_type' => ['nullable', 'integer', Rule::in([-1, 0, 1])],

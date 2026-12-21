@@ -1888,6 +1888,7 @@ class GuildApiTest extends TestCase
         Schema::create('teams', function (Blueprint $table): void {
             $table->id();
             $table->unsignedTinyInteger('stage');
+            $table->unsignedTinyInteger('blade_type')->default(1);
             $table->unsignedInteger('source_team_id')->nullable();
             $table->unsignedInteger('uid')->default(0);
             $table->unsignedTinyInteger('boss');
@@ -1935,6 +1936,7 @@ class GuildApiTest extends TestCase
             $table->string('author', 32)->nullable();
             $table->unsignedTinyInteger('difficulty')->default(1);
             $table->unsignedInteger('damage')->default(0);
+            $table->unsignedSmallInteger('tail_time')->nullable();
             $table->text('note')->nullable();
             $table->unsignedTinyInteger('status')->default(1);
         });

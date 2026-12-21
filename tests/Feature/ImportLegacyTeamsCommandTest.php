@@ -296,6 +296,7 @@ class ImportLegacyTeamsCommandTest extends TestCase
         Schema::create('teams', function (Blueprint $table): void {
             $table->unsignedInteger('id')->primary();
             $table->unsignedTinyInteger('stage');
+            $table->unsignedTinyInteger('blade_type')->default(1);
             $table->unsignedInteger('source_team_id')->nullable();
             $table->unsignedInteger('uid')->default(0);
             $table->unsignedTinyInteger('boss');
@@ -325,6 +326,7 @@ class ImportLegacyTeamsCommandTest extends TestCase
             $table->string('author', 32);
             $table->unsignedTinyInteger('difficulty');
             $table->unsignedInteger('damage');
+            $table->unsignedSmallInteger('tail_time')->nullable();
             $table->unsignedTinyInteger('status')->default(1);
             $table->string('note', 255)->nullable();
         });

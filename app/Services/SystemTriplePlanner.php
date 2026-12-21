@@ -4,7 +4,7 @@ namespace App\Services;
 
 final class SystemTriplePlanner
 {
-    public const CACHE_VERSION = 3;
+    public const CACHE_VERSION = 5;
 
     public const RESULT_LIMIT = 10;
 
@@ -22,7 +22,8 @@ final class SystemTriplePlanner
 
     public function __construct(
         private readonly SystemTeamRoleOptions $teamRoleOptions,
-        private readonly SystemRoleAssignment $roleAssignment
+        private readonly SystemRoleAssignment $roleAssignment,
+        private readonly SystemTeamDamage $teamDamage
     ) {}
 
     /**
@@ -70,9 +71,11 @@ final class SystemTriplePlanner
         $pairCompatible = [];
         $neighbors = array_fill(0, $count, []);
         $difficultyMasks = [];
+        $damageByTeamIndex = [];
 
         foreach ($teams as $index => $team) {
             $difficultyMasks[$index] = $this->difficultyMask($team);
+            $damageByTeamIndex[$index] = $this->teamDamage->byDifficulty($team);
         }
 
         for ($left = 0; $left < $count - 1; $left++) {
@@ -119,9 +122,13 @@ final class SystemTriplePlanner
                     }
 
                     $groupById = [];
+                    $indexById = [];
 
-                    foreach ($group as $team) {
-                        $groupById[(int) $team['id']] = $team;
+                    foreach ([$first, $second, $third] as $teamIndex) {
+                        $team = $teams[$teamIndex];
+                        $teamId = (int) $team['id'];
+                        $groupById[$teamId] = $team;
+                        $indexById[$teamId] = $teamIndex;
                     }
 
                     $teamIds = array_keys($groupById);
@@ -136,14 +143,20 @@ final class SystemTriplePlanner
                     $bossMask = 0;
                     $physicalCount = 0;
                     $magicCount = 0;
-                    $scoreTenths = 0;
+                    $scoreTenths = array_fill(0, 6, 0);
 
                     foreach ($teamIds as $teamId) {
                         $team = $groupById[$teamId];
                         $boss = (int) $team['boss'];
                         $bossMask += 1 << (($boss - 1) * self::BOSS_BITS);
-                        $scoreTenths += (int) $team['damage']
-                            * (self::MULTIPLIER_TENTHS[$boss] ?? 0);
+                        $multiplier = self::MULTIPLIER_TENTHS[$boss] ?? 0;
+                        $teamDamage = $damageByTeamIndex[$indexById[$teamId]] ?? [];
+
+                        foreach ($scoreTenths as $difficulty => $_) {
+                            $scoreTenths[$difficulty] += (int) (
+                                $teamDamage[$difficulty] ?? 0
+                            ) * $multiplier;
+                        }
 
                         if ((int) $team['atk_value'] >= 0) {
                             $physicalCount++;
@@ -156,7 +169,7 @@ final class SystemTriplePlanner
 
                     $records[] = [
                         'team_ids' => $teamIds,
-                        'score_tenths' => $scoreTenths,
+                        'scores' => $scoreTenths,
                         'boss_mask' => $bossMask,
                         'physical_count' => $physicalCount,
                         'magic_count' => $magicCount,
@@ -168,16 +181,30 @@ final class SystemTriplePlanner
         }
 
         usort($records, static function (array $left, array $right): int {
-            return $right['score_tenths'] <=> $left['score_tenths']
+            return $right['scores'][0] <=> $left['scores'][0]
                 ?: $left['_order'] <=> $right['_order'];
         });
 
         $combinations = [];
+        $scoresByIndex = [];
+        $ordersByIndex = [];
 
         foreach ($records as $index => $record) {
             $difficultyMask = (int) $record['_difficulty_mask'];
-            unset($record['_difficulty_mask'], $record['_order']);
-            $combinations[$index] = $record;
+            $scoresByIndex[$index] = $record['scores'];
+            $ordersByIndex[$index] = $record['_order'];
+            unset(
+                $record['_difficulty_mask'],
+                $record['_order'],
+                $record['scores']
+            );
+            $combinations[$index] = [
+                'team_ids' => $record['team_ids'],
+                'score_tenths' => $scoresByIndex[$index][0],
+                'boss_mask' => $record['boss_mask'],
+                'physical_count' => $record['physical_count'],
+                'magic_count' => $record['magic_count'],
+            ];
             $groups['all'][] = $index;
 
             foreach (array_keys(self::DIFFICULTIES) as $difficulty) {
@@ -185,6 +212,17 @@ final class SystemTriplePlanner
                     $groups[$difficulty][] = $index;
                 }
             }
+        }
+
+        foreach (array_keys(self::DIFFICULTIES) as $difficulty) {
+            usort($groups[$difficulty], static function (
+                int $left,
+                int $right
+            ) use ($scoresByIndex, $ordersByIndex, $difficulty): int {
+                return $scoresByIndex[$right][$difficulty]
+                    <=> $scoresByIndex[$left][$difficulty]
+                    ?: $ordersByIndex[$left] <=> $ordersByIndex[$right];
+            });
         }
 
         $accepted = count($combinations);

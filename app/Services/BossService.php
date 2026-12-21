@@ -523,8 +523,12 @@ class BossService
             return '';
         }
 
+        $fileName = preg_match('/\.webp$/i', $filePath) === 1
+            ? $filePath
+            : $filePath.'.webp';
+
         return rtrim((string) config('app.url'), '/')
             .'/images/bosses/'
-            .ltrim($filePath, '/');
+            .ltrim($fileName, '/');
     }
 }

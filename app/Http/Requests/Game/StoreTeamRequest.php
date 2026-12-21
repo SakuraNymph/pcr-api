@@ -23,6 +23,8 @@ class StoreTeamRequest extends FormRequest
             'records.*.boss.*' => ['required', 'integer', 'between:1,5'],
             'records.*.difficulty' => ['required', 'integer', 'between:1,5'],
             'records.*.damage' => ['nullable', 'integer', 'between:1,99999'],
+            'records.*.blade_type' => ['nullable', 'integer', 'in:1,2'],
+            'records.*.tail_time' => ['nullable', 'integer', 'between:21,89'],
             'records.*.roles' => ['required', 'array', 'min:1', 'max:5'],
             'records.*.roles.*' => ['required', 'integer', 'exists:game_roles,id'],
         ];
@@ -62,6 +64,57 @@ class StoreTeamRequest extends FormRequest
                     }
                     if ((int) ($record['stage'] ?? 0) === 4 && ($record['damage'] ?? null) === null) {
                         $validator->errors()->add("records.{$index}.damage", 'D阶段必须填写伤害');
+                    }
+                }
+            },
+            function (Validator $validator): void {
+                $records = $this->input('records', []);
+                if (!is_array($records)) {
+                    return;
+                }
+
+                foreach ($records as $index => $record) {
+                    if (!is_array($record)) {
+                        continue;
+                    }
+
+                    $bladeType = (int) ($record['blade_type'] ?? 1);
+                    $tailTime = $record['tail_time'] ?? null;
+
+                    if ($bladeType === 1) {
+                        if ($tailTime !== null && $tailTime !== '') {
+                            $validator->errors()->add(
+                                "records.{$index}.tail_time",
+                                '整刀不能填写尾刀时间'
+                            );
+                        }
+
+                        continue;
+                    }
+
+                    if ($bladeType !== 2) {
+                        continue;
+                    }
+
+                    if ((int) ($record['stage'] ?? 0) !== 4) {
+                        $validator->errors()->add(
+                            "records.{$index}.stage",
+                            '尾刀只能是D阶段'
+                        );
+                    }
+
+                    if (count((array) ($record['boss'] ?? [])) !== 1) {
+                        $validator->errors()->add(
+                            "records.{$index}.boss",
+                            '尾刀一次只能选择一个Boss'
+                        );
+                    }
+
+                    if ($tailTime === null || $tailTime === '') {
+                        $validator->errors()->add(
+                            "records.{$index}.tail_time",
+                            '尾刀必须填写尾刀时间'
+                        );
                     }
                 }
             },
@@ -120,6 +173,8 @@ class StoreTeamRequest extends FormRequest
             'records.*.difficulty.between' => '难度必须是1-5',
             'records.*.damage.required' => 'D阶段必须填写伤害',
             'records.*.damage.between' => '伤害范围必须是1-99999',
+            'records.*.blade_type.in' => '刀类型只能是整刀或尾刀',
+            'records.*.tail_time.between' => '尾刀时间必须是21-89秒',
             'records.*.roles.required' => '角色不能为空',
             'records.*.roles.min' => '至少需要一个角色',
             'records.*.roles.max' => '最多只能5个角色',

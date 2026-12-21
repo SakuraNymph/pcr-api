@@ -24,6 +24,7 @@ class TeamQueryService
         $teams = Team::query()
             ->where('uid', 0)
             ->whereIn('stage', [2, 3, 4])
+            ->where('blade_type', Team::BLADE_FULL)
             ->where('status', 1)
             ->where('created_at', '>=', $startOfMonth)
             ->where('created_at', '<', $startOfNextMonth)
@@ -127,11 +128,11 @@ class TeamQueryService
      *
      * @param int|null $uid 当前普通用户 UID
      */
-    public function getSystemTeams(?int $uid): array
+    public function getSystemTeams(?int $uid, int $bladeType = Team::BLADE_FULL): array
     {
-        $teams = $this->queryTeams(0, true);
+        $teams = $this->queryTeams(0, true, $bladeType);
 
-        $teams = $this->sortTeams($teams);
+        $teams = $this->sortTeams($teams, $bladeType);
 
         // 查询当前用户已添加的系统作业，以及其中状态为不可用的角色。
         $addedTeamsBySourceId = collect();
@@ -140,6 +141,7 @@ class TeamQueryService
             $addedTeamsBySourceId = Team::query()
                 ->where('uid', $uid)
                 ->where('status', 1)
+                ->where('blade_type', Team::BLADE_FULL)
                 ->whereNotNull('source_team_id')
                 ->with([
                     'teamRoles' => function ($query) {
@@ -184,9 +186,9 @@ class TeamQueryService
      */
     public function getUserTeams(int $uid): array
     {
-        $teams = $this->queryTeams($uid, false);
+        $teams = $this->queryTeams($uid, false, Team::BLADE_FULL);
 
-        $teams = $this->sortTeams($teams);
+        $teams = $this->sortTeams($teams, Team::BLADE_FULL);
 
         // 收集复制作业的来源系统作业 ID。
         $sourceTeamIds = $teams
@@ -243,7 +245,11 @@ class TeamQueryService
      * $systemTeams 为 true 时，使用系统作业的角色和链接过滤规则。
      * $systemTeams 为 false 时，保留用户作业的全部角色状态。
      */
-    private function queryTeams(int $uid, bool $systemTeams): Collection
+    private function queryTeams(
+        int $uid,
+        bool $systemTeams,
+        int $bladeType = Team::BLADE_FULL
+    ): Collection
     {
         $startOfMonth = now()->startOfMonth();
 
@@ -255,6 +261,7 @@ class TeamQueryService
         $query = Team::query()
             ->where('uid', $uid)
             ->where('stage', 4)
+            ->where('blade_type', $bladeType)
             ->where('status', 1)
             ->where('created_at', '>=', $startOfMonth)
             ->where('created_at', '<', $startOfNextMonth);
@@ -299,14 +306,40 @@ class TeamQueryService
      * 第一优先级：作业伤害降序。
      * 第二优先级：作业 ID 升序。
      */
-    private function sortTeams(Collection $teams): Collection
+    private function sortTeams(
+        Collection $teams,
+        int $bladeType = Team::BLADE_FULL
+    ): Collection
     {
+        if ($bladeType === Team::BLADE_TAIL) {
+            return $teams
+                ->sort(function (Team $a, Team $b): int {
+                    return ($this->minTailTime($a) <=> $this->minTailTime($b))
+                        ?: ((int) $b->damage <=> (int) $a->damage)
+                        ?: ((int) $a->id <=> (int) $b->id);
+                })
+                ->values();
+        }
+
         return $teams
             ->sort(function (Team $a, Team $b): int {
                 return ((int) $b->damage <=> (int) $a->damage)
                     ?: ((int) $a->id <=> (int) $b->id);
             })
             ->values();
+    }
+
+    /**
+     * 作业链接中的最短尾刀时间；没有有效链接时排在最后。
+     */
+    private function minTailTime(Team $team): int
+    {
+        $times = $team->links
+            ->pluck('tail_time')
+            ->filter(fn ($time) => $time !== null && $time !== '')
+            ->map(fn ($time) => (int) $time);
+
+        return $times->isEmpty() ? PHP_INT_MAX : (int) $times->min();
     }
 
     /**
@@ -359,6 +392,9 @@ class TeamQueryService
                     'author' => $link->author,
                     'difficulty' => (int) $link->difficulty,
                     'damage' => (int) $link->damage,
+                    'tail_time' => $link->tail_time === null
+                        ? null
+                        : (int) $link->tail_time,
                     'note' => $link->note,
                     'status' => (int) $link->status,
                 ];
@@ -382,6 +418,7 @@ class TeamQueryService
         $data = [
             'id' => (int) $team->id,
             'stage' => (int) $team->stage,
+            'blade_type' => (int) $team->blade_type,
             'source_team_id' => $team->source_team_id,
             'uid' => (int) $team->uid,
             'boss' => (int) $team->boss,
@@ -393,6 +430,7 @@ class TeamQueryService
             'atk_value' => (int) $team->atk_value,
             'remark' => $team->remark ?? '',
             'link' => $links,
+            'tail_time' => $this->minTailTimeFromLinks($links),
             'import_timestamp' => $team->import_timestamp,
             'created_at' => $team->created_at,
             'updated_at' => $team->updated_at,
@@ -412,5 +450,18 @@ class TeamQueryService
         }
 
         return $data;
+    }
+
+    /**
+     * 从已组装好的链接数组取最短尾刀时间。
+     */
+    private function minTailTimeFromLinks(array $links): ?int
+    {
+        $times = collect($links)
+            ->pluck('tail_time')
+            ->filter(fn ($time) => $time !== null && $time !== '')
+            ->map(fn ($time) => (int) $time);
+
+        return $times->isEmpty() ? null : (int) $times->min();
     }
 }

@@ -60,6 +60,7 @@ class UserTeamController extends Controller
             // 查询系统作业，并锁定记录，避免并发操作造成重复添加。
             $systemTeam = Team::where('id', $systemTeamId)
                 ->where('uid', 0)
+                ->where('blade_type', Team::BLADE_FULL)
                 ->where('status', 1)
                 ->lockForUpdate()
                 ->first();
@@ -271,7 +272,7 @@ class UserTeamController extends Controller
                 'damage' => (int) $request->input('damage'),
                 'team_key' => $teamKey,
                 'status' => 1,
-                'mode' => (int) $request->input('mode'),
+                'mode' => 1,
                 'atk_value' => $atkValue,
                 'remark' => $request->input('remark'),
                 'import_timestamp' => null,
@@ -318,7 +319,7 @@ class UserTeamController extends Controller
      * 保留 teams.id 和原有 5 条 team_roles.id。
      *
      * 必填参数：
-     * boss、damage、mode、roles
+     * boss、damage、roles
      *
      * 可选参数：
      * remark、missing_role_id
@@ -456,7 +457,6 @@ class UserTeamController extends Controller
             // 不修改 id、uid、stage、source_team_id。
             $team->boss = (int) $request->input('boss');
             $team->damage = (int) $request->input('damage');
-            $team->mode = (int) $request->input('mode');
             $team->remark = $request->input('remark');
             $team->team_key = $teamKey;
             $team->atk_value = $atkValue;

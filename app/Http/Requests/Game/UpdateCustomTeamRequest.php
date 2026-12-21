@@ -33,12 +33,6 @@ class UpdateCustomTeamRequest extends FormRequest
                 'max:99999',
             ],
 
-            'mode' => [
-                'required',
-                'integer',
-                'in:1,2',
-            ],
-
             'remark' => [
                 'nullable',
                 'string',
@@ -80,10 +74,6 @@ class UpdateCustomTeamRequest extends FormRequest
             'damage.integer' => '伤害必须是整数',
             'damage.min' => '伤害必须大于 0',
             'damage.max' => '伤害不能超过 99999',
-
-            'mode.required' => '请选择作业模式',
-            'mode.integer' => '作业模式无效',
-            'mode.in' => '作业模式只能是自动或手动',
 
             'remark.string' => '备注必须是字符串',
             'remark.max' => '备注不能超过 255 个字符',

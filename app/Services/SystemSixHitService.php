@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Cache;
 
 class SystemSixHitService
 {
-    private const ALGORITHM_VERSION = 8;
+    private const ALGORITHM_VERSION = 10;
 
     private const RESULT_CACHE_TTL_SECONDS = 3600;
 
@@ -173,7 +173,8 @@ class SystemSixHitService
             return $this->presentResults(
                 $cached,
                 $snapshots,
-                $accountRoles
+                $accountRoles,
+                $difficulty
             );
         }
 
@@ -194,7 +195,8 @@ class SystemSixHitService
                     return $this->presentResults(
                         $cached,
                         $snapshots,
-                        $accountRoles
+                        $accountRoles,
+                        $difficulty
                     );
                 }
             }
@@ -205,7 +207,8 @@ class SystemSixHitService
                 return $this->presentResults(
                     $cached,
                     $snapshots,
-                    $accountRoles
+                    $accountRoles,
+                    $difficulty
                 );
             }
 
@@ -220,7 +223,8 @@ class SystemSixHitService
                 $lowLockedIds,
                 $highLockedIds,
                 $hiddenIds,
-                $endpoint
+                $endpoint,
+                $difficulty
             );
 
             if ($locked) {
@@ -230,7 +234,8 @@ class SystemSixHitService
             return $this->presentResults(
                 $results,
                 $snapshots,
-                $accountRoles
+                $accountRoles,
+                $difficulty
             );
         } finally {
             if ($locked) {
@@ -322,7 +327,8 @@ class SystemSixHitService
     private function presentResults(
         array $results,
         array $snapshots,
-        ?array $accountRoles
+        ?array $accountRoles,
+        int $difficulty = 0
     ): array {
         $presented = [];
 
@@ -338,13 +344,15 @@ class SystemSixHitService
                         $lowId,
                         $snapshots,
                         $borrows,
-                        $accountRoles
+                        $accountRoles,
+                        null
                     ),
                     'high' => $this->teamPresenter->presentTeam(
                         $highId,
                         $snapshots,
                         $borrows,
-                        $accountRoles
+                        $accountRoles,
+                        $difficulty
                     ),
                 ];
             }

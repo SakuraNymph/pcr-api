@@ -59,7 +59,7 @@ class BossManagementApiTest extends TestCase
                 [
                     'id' => 100 + $sort,
                     'name' => "上月 BOSS {$sort}",
-                    'file_path' => "previous-{$sort}.jpeg",
+                    'file_path' => "previous-{$sort}",
                     'year_month' => '202610',
                     'status' => 1,
                     'sort' => $sort,
@@ -67,7 +67,7 @@ class BossManagementApiTest extends TestCase
                 [
                     'id' => 200 + $sort,
                     'name' => "候选 BOSS {$sort}",
-                    'file_path' => "candidate-{$sort}.jpeg",
+                    'file_path' => "candidate-{$sort}",
                     'year_month' => null,
                     'status' => 0,
                     'sort' => $sort,
@@ -98,13 +98,13 @@ class BossManagementApiTest extends TestCase
             [101, 201],
             array_column($options, 'id')
         );
-        $this->assertSame('candidate-1.jpeg', $candidate['file_path']);
+        $this->assertSame('candidate-1', $candidate['file_path']);
         $this->assertSame(
             rtrim((string) config('app.url'), '/')
-                .'/images/bosses/candidate-1.jpeg',
+                .'/images/bosses/candidate-1.webp',
             $candidate['image_url']
         );
-        $this->assertSame('file:candidate-1.jpeg', $candidate['candidate_key']);
+        $this->assertSame('file:candidate-1', $candidate['candidate_key']);
     }
 
     public function test_current_overview_mixes_current_and_previous_seats(): void

@@ -1719,6 +1719,101 @@ class SystemTripleApiTest extends TestCase
             ->assertJsonCount(0, 'data');
     }
 
+    public function test_ranking_uses_damage_of_the_requested_difficulty(): void
+    {
+        $poolId = $this->createRolePool($this->user->id, range(1, 12));
+
+        // A：同阵容既有 AUTO(3万) 也有开关SET(5万)，作业级 damage 被抬到 5万。
+        $a = $this->createTeam(1, 50000, 1, [1 => 1, 2 => 1, 3 => 1]);
+        $this->createLink($a, 1, 1, 30000);
+        $this->createLink($a, 3, 1, 50000);
+
+        $b = $this->createTeam(2, 40000, 1, [4 => 1, 5 => 1, 6 => 1]);
+        $this->createLink($b, 1, 1, 40000);
+        $this->createLink($b, 3, 1, 40000);
+
+        $c = $this->createTeam(3, 30000, 1, [7 => 1, 8 => 1, 9 => 1]);
+        $this->createLink($c, 1, 1, 30000);
+        $this->createLink($c, 3, 1, 30000);
+
+        // D：只有 AUTO，伤害 4万，与 A 同阶段同 Boss、阵容不冲突。
+        $d = $this->createTeam(1, 40000, 1, [10 => 1, 11 => 1, 12 => 1]);
+        $this->createLink($d, 1, 1, 40000);
+
+        Sanctum::actingAs($this->user);
+
+        $auto = $this->postJson(self::URL, [
+            'accountId' => $poolId,
+            'difficulty' => 1,
+        ])->assertOk()->json('data');
+
+        $autoFirst = array_column($auto[0], 'id');
+        sort($autoFirst);
+        $this->assertSame(
+            [$b->id, $c->id, $d->id],
+            array_values(array_intersect($autoFirst, [
+                $a->id, $b->id, $c->id, $d->id,
+            ]))
+        );
+
+        $autoWithA = null;
+
+        foreach ($auto as $combination) {
+            foreach ($combination as $team) {
+                if ((int) $team['id'] === $a->id) {
+                    $autoWithA = $combination;
+                    break 2;
+                }
+            }
+        }
+
+        $this->assertNotNull($autoWithA);
+        $this->assertSame(30000, $this->findTeamById($autoWithA, $a->id)['damage']);
+        $this->assertSame(
+            50000,
+            $this->findTeamById($autoWithA, $a->id)['team_damage']
+        );
+
+        $switchSet = $this->postJson(self::URL, [
+            'accountId' => $poolId,
+            'difficulty' => 3,
+        ])->assertOk()->json('data');
+        $switchFirst = array_column($switchSet[0], 'id');
+        sort($switchFirst);
+        $this->assertSame([$a->id, $b->id, $c->id], $switchFirst);
+        $this->assertSame(
+            50000,
+            $this->findTeamById($switchSet[0], $a->id)['damage']
+        );
+    }
+
+    public function test_ranking_ignores_hidden_links_and_falls_back_to_team_damage(): void
+    {
+        $poolId = $this->createRolePool($this->user->id, range(1, 9));
+
+        $first = $this->createTeam(1, 50000, 1, [1 => 1, 2 => 1, 3 => 1]);
+        $this->createLink($first, 1, 1, 30000);
+        $this->createLink($first, 1, 0, 90000);
+
+        $second = $this->createTeam(2, 20000, 1, [4 => 1, 5 => 1, 6 => 1]);
+        $this->createLink($second, 1, 1, 20000);
+
+        $third = $this->createTeam(3, 25000, 1, [7 => 1, 8 => 1, 9 => 1]);
+        $this->createLink($third, 1, 1, 25000);
+
+        Sanctum::actingAs($this->user);
+
+        $combination = $this->postJson(self::URL, [
+            'accountId' => $poolId,
+            'difficulty' => 1,
+        ])->assertOk()->json('data.0');
+
+        $this->assertSame(
+            30000,
+            $this->findTeamById($combination, $first->id)['damage']
+        );
+    }
+
     public function test_five_difficulties_are_generated_as_separate_groups_and_default_to_auto(): void
     {
         $poolId = $this->createRolePool($this->user->id, range(1, 9));
@@ -2310,14 +2405,15 @@ class SystemTripleApiTest extends TestCase
     private function createLink(
         Team $team,
         int $difficulty,
-        int $status = 1
+        int $status = 1,
+        ?int $damage = null
     ): TeamLink {
         return TeamLink::create([
             'team_id' => $team->id,
             'url' => 'https://example.com/team-'.$team->id.'-'.$difficulty,
             'author' => 'tester',
             'difficulty' => $difficulty,
-            'damage' => 100,
+            'damage' => $damage ?? (int) $team->damage,
             'note' => null,
             'status' => $status,
         ]);
@@ -2477,6 +2573,7 @@ class SystemTripleApiTest extends TestCase
         Schema::create('teams', function (Blueprint $table): void {
             $table->increments('id');
             $table->unsignedTinyInteger('stage');
+            $table->unsignedTinyInteger('blade_type')->default(1);
             $table->unsignedInteger('source_team_id')->nullable();
             $table->unsignedInteger('uid')->default(0);
             $table->unsignedTinyInteger('boss');
@@ -2506,6 +2603,7 @@ class SystemTripleApiTest extends TestCase
             $table->string('author', 32);
             $table->unsignedTinyInteger('difficulty');
             $table->unsignedInteger('damage');
+            $table->unsignedSmallInteger('tail_time')->nullable();
             $table->unsignedTinyInteger('status')->default(1);
             $table->string('note', 255)->nullable();
         });

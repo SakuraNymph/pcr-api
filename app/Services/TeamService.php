@@ -61,8 +61,9 @@ class TeamService
                 }
             }
 
-            if (array_key_exists('mode', $filters) && $filters['mode'] !== null && $filters['mode'] !== '') {
-                $teamQuery->where('mode', (int) $filters['mode']);
+            $bladeType = $filters['blade_type'] ?? null;
+            if ($bladeType !== null && $bladeType !== '') {
+                $teamQuery->where('blade_type', (int) $bladeType);
             }
 
             if (array_key_exists('atk_type', $filters) && $filters['atk_type'] !== null && $filters['atk_type'] !== '') {
@@ -79,9 +80,38 @@ class TeamService
         });
 
         $links = $query->get();
-        $links = $links->sort(function (TeamLink $a, TeamLink $b): int {
+
+        // 尾刀按所属作业的最短尾刀时间升序排列，其余保持原有排序规则。
+        // 统计口径不受作者/难度等链接筛选影响，始终取该作业全部有效链接的最短时间。
+        $minTailTimeByTeamId = [];
+        if ((int) ($filters['blade_type'] ?? 0) === Team::BLADE_TAIL) {
+            $teamIds = $links->pluck('team_id')->unique()->values()->all();
+
+            if ($teamIds !== []) {
+                $minTailTimeByTeamId = TeamLink::query()
+                    ->whereIn('team_id', $teamIds)
+                    ->whereNotNull('tail_time')
+                    ->selectRaw('team_id, MIN(tail_time) as min_tail_time')
+                    ->groupBy('team_id')
+                    ->pluck('min_tail_time', 'team_id')
+                    ->map(fn ($value) => (int) $value)
+                    ->all();
+            }
+        }
+
+        $links = $links->sort(function (TeamLink $a, TeamLink $b) use ($minTailTimeByTeamId): int {
             $ta = $a->team;
             $tb = $b->team;
+
+            if ($minTailTimeByTeamId !== []) {
+                $timeCompare = ((int) ($minTailTimeByTeamId[(int) $a->team_id] ?? PHP_INT_MAX))
+                    <=> ((int) ($minTailTimeByTeamId[(int) $b->team_id] ?? PHP_INT_MAX));
+
+                if ($timeCompare !== 0) {
+                    return $timeCompare;
+                }
+            }
+
             return ((int) ($tb?->stage ?? 0) <=> (int) ($ta?->stage ?? 0))
                 ?: ((int) ($ta?->boss ?? 0) <=> (int) ($tb?->boss ?? 0))
                 ?: $this->compareLineups($ta, $tb)
@@ -113,6 +143,7 @@ class TeamService
         $teams = Team::query()
             ->with(['teamRoles.role'])
             ->where('stage', 4)
+            ->where('blade_type', Team::BLADE_FULL)
             ->where('status', 1)
             ->whereYear('created_at', $now->year)
             ->whereMonth('created_at', $now->month)
@@ -168,6 +199,10 @@ class TeamService
                 $atkValue = (int) $roles->sum('atk_type');
                 $stage = (int) $record['stage'];
                 $difficulty = (int) $record['difficulty'];
+                $bladeType = (int) ($record['blade_type'] ?? Team::BLADE_FULL);
+                $tailTime = $bladeType === Team::BLADE_TAIL
+                    ? (int) ($record['tail_time'] ?? 0)
+                    : null;
 
                 foreach ($record['boss'] as $bossValue) {
                     $boss = (int) $bossValue;
@@ -181,13 +216,14 @@ class TeamService
                         'mode' => $mode,
                         'stage' => $stage,
                         'boss' => $boss,
+                        'blade_type' => $bladeType,
                     ]);
                     DB::table('team_signature_locks')
                         ->where('year_month', $yearMonth)
                         ->where('team_key', $teamKey)
-                        ->where('mode', $mode)
                         ->where('stage', $stage)
                         ->where('boss', $boss)
+                        ->where('blade_type', $bladeType)
                         ->lockForUpdate()
                         ->first();
 
@@ -196,7 +232,7 @@ class TeamService
                         ->where('stage', $stage)
                         ->where('boss', $boss)
                         ->where('team_key', $teamKey)
-                        ->where('mode', $mode)
+                        ->where('blade_type', $bladeType)
                         ->where('created_at', '>=', $monthStart)
                         ->where('created_at', '<', $nextMonthStart)
                         ->orderByDesc('status')
@@ -207,6 +243,7 @@ class TeamService
                     if (!$team) {
                         $team = Team::create([
                             'stage' => $stage,
+                            'blade_type' => $bladeType,
                             'boss' => $boss,
                             'uid' => 0,
                             'damage' => $damage,
@@ -230,6 +267,7 @@ class TeamService
                         'author' => trim($data['author']),
                         'difficulty' => $difficulty,
                         'damage' => $damage,
+                        'tail_time' => $tailTime,
                         'status' => 1,
                     ]);
 
@@ -244,6 +282,7 @@ class TeamService
                         $stage,
                         $boss,
                         $teamKey,
+                        $bladeType,
                     );
                     $linkCount++;
                 }
@@ -265,9 +304,10 @@ class TeamService
         int $stage,
         int $boss,
         string $teamKey,
+        int $bladeType = Team::BLADE_FULL,
     ): void
     {
-        $key = "{$stage}|{$boss}|{$teamKey}";
+        $key = "{$stage}|{$boss}|{$teamKey}|{$bladeType}";
 
         if (isset($processedKeys[$key])) {
             return;
@@ -281,6 +321,7 @@ class TeamService
             'mode' => self::ROLE_USAGE_LOCK_MODE,
             'stage' => $stage,
             'boss' => $boss,
+            'blade_type' => $bladeType,
         ]);
 
         if ($inserted !== 1) {
@@ -346,6 +387,9 @@ class TeamService
                 'url' => $data['link'],
                 'difficulty' => $difficulty,
                 'damage' => $damage,
+                'tail_time' => (int) $locked->blade_type === Team::BLADE_TAIL
+                    ? ($data['tail_time'] ?? null)
+                    : null,
             ];
             $primaryLink = $locked->links()
                 ->orderBy('id')
@@ -424,6 +468,9 @@ class TeamService
                 'url' => $data['link'],
                 'difficulty' => (int) $data['difficulty'],
                 'damage' => $damage,
+                'tail_time' => (int) $team->blade_type === Team::BLADE_TAIL
+                    ? ($data['tail_time'] ?? null)
+                    : null,
             ]);
 
             $team->update([
@@ -492,12 +539,14 @@ class TeamService
                 'url' => $link->url,
                 'difficulty' => $link->difficulty,
                 'damage' => $link->damage,
+                'tail_time' => $link->tail_time,
                 'status' => $link->status,
             ]);
 
         return [
             'id' => $team->id,
             'stage' => $team->stage,
+            'blade_type' => $team->blade_type,
             'boss' => $team->boss,
             'mode' => $team->mode,
             'difficulty' => $links->first()['difficulty'] ?? null,
@@ -520,10 +569,12 @@ class TeamService
             'link_id' => $link->id,
             'team_id' => $link->team_id,
             'stage' => $team?->stage,
+            'blade_type' => $team?->blade_type,
             'boss' => $team?->boss,
-            'mode' => $this->modeForDifficulty((int) $link->difficulty),
+            'mode' => (int) ($team?->mode ?? 0),
             'difficulty' => $link->difficulty,
             'damage' => $link->damage,
+            'tail_time' => $link->tail_time,
             'team_damage' => $team?->damage,
             'atk_value' => $team?->atk_value,
             'team_key' => $team?->team_key,

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Team;
 use App\Services\TeamQueryService;
 use App\Services\UserAuthService;
 use Illuminate\Http\JsonResponse;
@@ -33,8 +34,14 @@ class PublicTeamController extends Controller
             }
         }
 
+        // 刀类型：默认整刀，仅允许 1=整刀、2=尾刀。
+        $bladeType = (int) $request->query('blade_type', Team::BLADE_FULL);
+        if (! in_array($bladeType, [Team::BLADE_FULL, Team::BLADE_TAIL], true)) {
+            $bladeType = Team::BLADE_FULL;
+        }
+
         // 通过 Service 获取系统作业。
-        $data = $teamQueryService->getSystemTeams($uid);
+        $data = $teamQueryService->getSystemTeams($uid, $bladeType);
 
         return response()->json([
             'status' => 0,

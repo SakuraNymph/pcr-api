@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 
 final class SystemTeamContextService
 {
-    private const SNAPSHOT_SIGNATURE_VERSION = 2;
+    private const SNAPSHOT_SIGNATURE_VERSION = 3;
 
     private const FORMAL_SOURCE_STAGE = 4;
 
@@ -61,6 +61,7 @@ final class SystemTeamContextService
         return Team::query()
             ->where('uid', $uid)
             ->whereIn('stage', $stages)
+            ->where('blade_type', Team::BLADE_FULL)
             ->where('status', 1)
             ->where('created_at', '>=', $start)
             ->where('created_at', '<', $end)
@@ -271,7 +272,6 @@ final class SystemTeamContextService
                 'id' => $snapshot['id'],
                 'stage' => $snapshot['stage'],
                 'status' => $snapshot['status'],
-                'mode' => $snapshot['mode'],
                 'boss' => $snapshot['boss'],
                 'damage' => $snapshot['damage'],
                 'atk_value' => $snapshot['atk_value'],
@@ -421,6 +421,7 @@ final class SystemTeamContextService
         $teamRows = DB::table('teams')
             ->where('uid', 0)
             ->whereIn('stage', $stages)
+            ->where('blade_type', Team::BLADE_FULL)
             ->where('status', 1)
             ->where('created_at', '>=', $startOfMonth)
             ->where('created_at', '<', $startOfNextMonth)

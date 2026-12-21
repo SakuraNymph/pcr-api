@@ -19,6 +19,7 @@ class UpdateTeamLinkRequest extends FormRequest
             'link' => ['required', 'url:http,https', 'max:1000'],
             'difficulty' => ['required', 'integer', 'between:1,5'],
             'damage' => ['nullable', 'integer', 'between:1,99999'],
+            'tail_time' => ['nullable', 'integer', 'between:21,89'],
         ];
     }
 
@@ -56,6 +57,7 @@ class UpdateTeamLinkRequest extends FormRequest
             'difficulty.between' => '难度必须是1-5',
             'damage.integer' => '伤害必须是整数',
             'damage.between' => '伤害范围必须是1-99999',
+            'tail_time.between' => '尾刀时间必须是21-89秒',
         ];
     }
 }

@@ -13,7 +13,7 @@ use InvalidArgumentException;
  */
 final class SystemTeamSourceService
 {
-    private const CACHE_VERSION = 1;
+    private const CACHE_VERSION = 3;
 
     private const CACHE_TTL_SECONDS = 3600;
 

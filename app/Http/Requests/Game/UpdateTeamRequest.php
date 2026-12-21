@@ -21,6 +21,7 @@ class UpdateTeamRequest extends FormRequest
             'boss' => ['required', 'integer', 'between:1,5'],
             'difficulty' => ['required', 'integer', 'between:1,5'],
             'damage' => ['required', 'integer', 'between:1,99999'],
+            'tail_time' => ['nullable', 'integer', 'between:21,89'],
             'roles' => ['required', 'array', 'min:1', 'max:5'],
             'roles.*' => ['required', 'integer', 'distinct', 'exists:game_roles,id'],
         ];
@@ -62,6 +63,7 @@ class UpdateTeamRequest extends FormRequest
             'difficulty.between' => '难度必须是1-5',
             'damage.required' => '伤害不能为空',
             'damage.between' => '伤害范围必须是1-99999',
+            'tail_time.between' => '尾刀时间必须是21-89秒',
             'roles.required' => '角色不能为空',
             'roles.min' => '至少需要一个角色',
             'roles.max' => '最多只能5个角色',

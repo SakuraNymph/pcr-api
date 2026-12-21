@@ -656,6 +656,7 @@ class GuildScheduleService
             ->where('uid', 0)
             ->where('status', 1)
             ->whereIn('stage', [2, 3, 4])
+            ->where('blade_type', Team::BLADE_FULL)
             ->where('created_at', '>=', $startOfMonth)
             ->where('created_at', '<', $startOfNextMonth)
             ->exists();

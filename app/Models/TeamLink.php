@@ -17,6 +17,7 @@ class TeamLink extends Model
         'author',
         'difficulty',
         'damage',
+        'tail_time',
         'note',
         'status',
     ];
@@ -26,6 +27,7 @@ class TeamLink extends Model
         'team_id' => 'integer',
         'difficulty' => 'integer',
         'damage' => 'integer',
+        'tail_time' => 'integer',
         'status' => 'integer',
     ];
 

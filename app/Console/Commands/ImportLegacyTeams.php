@@ -360,7 +360,7 @@ class ImportLegacyTeams extends Command
                 'created_at' => $createdAt,
             ]);
             if (isset($seenSignatures[$signature])) {
-                $errors[] = "{$label}与其他记录具有相同的月份、阵容、模式、阶段和 Boss。";
+                $errors[] = "{$label}与其他记录具有相同的月份、阵容、阶段和 Boss。";
             }
             $seenSignatures[$signature] = true;
 
@@ -521,7 +521,6 @@ class ImportLegacyTeams extends Command
     {
         return substr((string) $team['created_at'], 0, 7)
             .'|'.$team['team_key']
-            .'|'.(int) $team['mode']
             .'|'.(int) $team['stage']
             .'|'.(int) $team['boss'];
     }

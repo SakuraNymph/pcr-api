@@ -48,7 +48,7 @@ class BossApiTest extends TestCase
             DB::table('bosses')->insert([
                 'id' => 100 + $sort,
                 'name' => "真实 BOSS {$sort}",
-                'file_path' => "boss-{$sort}.webp",
+                'file_path' => "boss-{$sort}",
                 'year_month' => '202611',
                 'status' => 1,
                 'sort' => $sort,

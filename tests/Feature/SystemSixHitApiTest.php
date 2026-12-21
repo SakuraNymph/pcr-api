@@ -130,6 +130,70 @@ class SystemSixHitApiTest extends TestCase
         );
     }
 
+    public function test_high_stage_score_uses_link_damage_of_requested_difficulty(): void
+    {
+        $createdAt = Carbon::parse('2026-11-10 12:00:00');
+
+        foreach ([
+            [1 => 1, 2 => 1, 3 => 1],
+            [4 => 1, 5 => 1, 6 => 1],
+            [7 => 1, 8 => 1, 9 => 1],
+        ] as $index => $roles) {
+            $team = $this->createTeam(
+                1,
+                100,
+                1,
+                $roles,
+                stage: $index === 2 ? 3 : 2,
+                createdAt: $createdAt
+            );
+            $this->createLink($team, 1, 1, 100);
+        }
+
+        foreach ([
+            [10 => 1, 11 => 1, 12 => 1],
+            [13 => 1, 14 => 1, 15 => 1],
+            [16 => 1, 17 => 1, 18 => 1],
+        ] as $roles) {
+            // 作业级 damage 被抬到 900，但 AUTO 链接只有 200。
+            $team = $this->createTeam(
+                1,
+                900,
+                1,
+                $roles,
+                stage: 4,
+                createdAt: $createdAt
+            );
+            $this->createLink($team, 1, 1, 200);
+            $this->createLink($team, 3, 1, 900);
+        }
+
+        $pool = UserRolePool::create([
+            'uid' => $this->user->id,
+            'nickname' => '难度分数账号',
+            'roles' => range(1, 18),
+            'status' => 1,
+        ]);
+
+        Sanctum::actingAs($this->user);
+
+        $auto = $this->postJson(self::CURRENT_URL, [
+            'accountId' => $pool->id,
+            'difficulty' => 1,
+        ])->assertOk()->json('data.0');
+
+        // 低阶段 3×100×4.5 + 高阶段 3×200×4.5 = 1350 + 2700 = 4050。
+        $this->assertSame(4050, $auto['score']);
+        $this->assertSame(
+            200,
+            $auto['pairs'][0]['high']['damage']
+        );
+        $this->assertSame(
+            900,
+            $auto['pairs'][0]['high']['team_damage']
+        );
+    }
+
     public function test_current_endpoint_enforces_registered_user_and_account_ownership(): void
     {
         $this->createSixTeams(1);
@@ -1694,14 +1758,15 @@ class SystemSixHitApiTest extends TestCase
     private function createLink(
         Team $team,
         int $difficulty,
-        int $status = 1
+        int $status = 1,
+        ?int $damage = null
     ): TeamLink {
         return TeamLink::create([
             'team_id' => $team->id,
             'url' => 'https://example.com/six-'.$team->id.'-'.$difficulty,
             'author' => 'tester',
             'difficulty' => $difficulty,
-            'damage' => 100,
+            'damage' => $damage ?? (int) $team->damage,
             'note' => null,
             'status' => $status,
         ]);
@@ -1795,6 +1860,7 @@ class SystemSixHitApiTest extends TestCase
         Schema::create('teams', function (Blueprint $table): void {
             $table->increments('id');
             $table->unsignedTinyInteger('stage');
+            $table->unsignedTinyInteger('blade_type')->default(1);
             $table->unsignedInteger('source_team_id')->nullable();
             $table->unsignedInteger('uid')->default(0);
             $table->unsignedTinyInteger('boss');
@@ -1824,6 +1890,7 @@ class SystemSixHitApiTest extends TestCase
             $table->string('author', 32);
             $table->unsignedTinyInteger('difficulty');
             $table->unsignedInteger('damage');
+            $table->unsignedSmallInteger('tail_time')->nullable();
             $table->unsignedTinyInteger('status')->default(1);
             $table->string('note', 255)->nullable();
         });

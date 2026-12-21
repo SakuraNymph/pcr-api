@@ -38,7 +38,8 @@ final class SystemSixHitPlanner
     public function __construct(
         private readonly SystemTriplePlanner $systemTriplePlanner,
         private readonly SystemHitFilters $hitFilters,
-        private readonly SystemTeamRoleOptions $teamRoleOptions
+        private readonly SystemTeamRoleOptions $teamRoleOptions,
+        private readonly SystemTeamDamage $teamDamage
     ) {}
 
     /**
@@ -63,7 +64,8 @@ final class SystemSixHitPlanner
         array $lowLockedIds,
         array $highLockedIds,
         array $hiddenIds,
-        int $endpoint
+        int $endpoint,
+        int $difficulty = 0
     ): array {
         $snapshots = ($lowState['snapshots'] ?? [])
             + ($highState['snapshots'] ?? []);
@@ -97,7 +99,8 @@ final class SystemSixHitPlanner
             $usableTeamIds,
             self::MAX_CANDIDATE_LIMIT,
             $lowLockedIds,
-            $hiddenIds
+            $hiddenIds,
+            0
         );
         $highCandidates = $this->buildTripleCandidates(
             $highCombinations,
@@ -109,7 +112,8 @@ final class SystemSixHitPlanner
             $usableTeamIds,
             self::MAX_CANDIDATE_LIMIT,
             $highLockedIds,
-            $hiddenIds
+            $hiddenIds,
+            $difficulty
         );
 
         return $this->searchTopPackages(
@@ -162,12 +166,20 @@ final class SystemSixHitPlanner
         ?array $usableTeamIds,
         int $limit,
         array $lockedIds = [],
-        array $hiddenIds = []
+        array $hiddenIds = [],
+        int $difficulty = 0
     ): array {
         $selectedBosses = $this->hitFilters->normalizeBosses($selectedBosses);
         $lockedLookup = array_fill_keys($lockedIds, true);
         $hiddenLookup = array_fill_keys($hiddenIds, true);
         $lockedCount = count($lockedLookup);
+        $damageByTeamId = [];
+
+        foreach ($snapshots as $teamId => $snapshot) {
+            $damageByTeamId[(int) $teamId] = $this->teamDamage
+                ->byDifficulty($snapshot)[$difficulty] ?? 0;
+        }
+
         $rows = [];
 
         foreach ($combinations as $teamIds) {
@@ -195,7 +207,7 @@ final class SystemSixHitPlanner
                 $boss = (int) $snapshot['boss'];
                 $stageCounts[(int) $snapshot['stage']] =
                     ($stageCounts[(int) $snapshot['stage']] ?? 0) + 1;
-                $scoreTenths += (int) $snapshot['damage']
+                $scoreTenths += (int) ($damageByTeamId[$teamId] ?? 0)
                     * (self::MULTIPLIER_TENTHS[$boss] ?? 0);
 
                 if ((int) $snapshot['atk_value'] >= 0) {
