@@ -72,7 +72,7 @@ class TeamApiTest extends TestCase
         $this->assertDatabaseCount('teams', 7);
         $this->assertDatabaseCount('team_roles', 35);
         $this->assertDatabaseCount('team_links', 7);
-        $this->assertDatabaseHas('teams', ['boss' => 1, 'damage' => 4200, 'team_key' => '102,103,104,101,105']);
+        $this->assertDatabaseHas('teams', ['boss' => 1, 'damage' => 4200, 'team_key' => '101,102,103,104,105']);
         $this->assertDatabaseHas('teams', ['boss' => 5, 'damage' => 6000]);
         $this->assertDatabaseHas('teams', ['stage' => 3, 'boss' => 1, 'damage' => 7000]);
         $this->assertDatabaseHas('teams', ['stage' => 3, 'boss' => 5, 'damage' => 12000]);
@@ -302,7 +302,7 @@ class TeamApiTest extends TestCase
         $this->assertDatabaseCount('teams', 1);
         $this->assertDatabaseCount('team_roles', 2);
         $this->assertDatabaseCount('team_links', 2);
-        $this->assertDatabaseHas('teams', ['stage' => 4, 'boss' => 1, 'uid' => 0, 'damage' => 6000, 'team_key' => '102,101']);
+        $this->assertDatabaseHas('teams', ['stage' => 4, 'boss' => 1, 'uid' => 0, 'damage' => 6000, 'team_key' => '101,102']);
 
         $this->getJson('/api/admin/game/teams?status=1&author=第二作者&difficulty=1')
             ->assertOk()
@@ -605,6 +605,41 @@ class TeamApiTest extends TestCase
         ]);
     }
 
+    public function test_system_team_team_key_uses_numeric_role_id_order_for_create_and_update(): void
+    {
+        $this->createGameRole(99, '低ID宽站位', 1, 100);
+        $this->createGameRole(1000, '高ID宽站位', 1, 900);
+
+        $this->postJson('/api/admin/game/teams', $this->batchPayload(
+            stage: 4,
+            bosses: [1],
+            damage: 5000,
+            roles: [1000, 99],
+        ))->assertOk();
+
+        $team = Team::query()->firstOrFail();
+
+        $this->assertSame('99,1000', $team->team_key);
+        $this->getJson("/api/admin/game/teams/{$team->id}")
+            ->assertOk()
+            ->assertJsonPath('data.roles.0.role_id', 1000)
+            ->assertJsonPath('data.roles.1.role_id', 99);
+
+        $this->putJson("/api/admin/game/teams/{$team->id}", [
+            'author' => '修改作者',
+            'link' => 'https://example.com/updated',
+            'stage' => 4,
+            'boss' => 1,
+            'difficulty' => 1,
+            'damage' => 5000,
+            'roles' => [102, 101],
+        ])->assertOk()
+            ->assertJsonPath('data.roles.0.role_id', 102)
+            ->assertJsonPath('data.roles.1.role_id', 101);
+
+        $this->assertSame('101,102', $team->fresh()->team_key);
+    }
+
     public function test_team_store_and_update_invalidate_system_source_cache(): void
     {
         $current = now()->format('Ym');
@@ -731,7 +766,7 @@ class TeamApiTest extends TestCase
             'mode' => 0,
             'stage' => 2,
             'boss' => 1,
-            'team_key' => '102,103,104,101,105',
+            'team_key' => '101,102,103,104,105',
         ]);
         $this->assertRoleUseTimes([
             101 => 1,
@@ -826,7 +861,7 @@ class TeamApiTest extends TestCase
     {
         DB::table('team_signature_locks')->insert([
             'year_month' => '0000-00',
-            'team_key' => '102,101',
+            'team_key' => '101,102',
             'mode' => 0,
             'stage' => 2,
             'boss' => 1,

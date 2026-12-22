@@ -195,7 +195,7 @@ class TeamService
 
             foreach ($data['records'] as $record) {
                 $roles = $this->orderedRoles($record['roles']);
-                $teamKey = $roles->pluck('id')->implode(',');
+                $teamKey = $this->makeTeamKey($roles);
                 $atkValue = (int) $roles->sum('atk_type');
                 $stage = (int) $record['stage'];
                 $difficulty = (int) $record['difficulty'];
@@ -378,7 +378,7 @@ class TeamService
                 'stage' => $stage,
                 'boss' => $boss,
                 'damage' => $damage,
-                'team_key' => $roles->pluck('id')->implode(','),
+                'team_key' => $this->makeTeamKey($roles),
                 'mode' => $this->modeForDifficulty($difficulty),
                 'atk_value' => (int) $roles->sum('atk_type'),
             ]);
@@ -637,6 +637,15 @@ class TeamService
         });
 
         return collect($ordered);
+    }
+
+    private function makeTeamKey(Collection $roles): string
+    {
+        return $roles
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->sort(fn (int $left, int $right): int => $left <=> $right)
+            ->implode(',');
     }
 
     private function damageFor(int $stage, int $boss, mixed $inputDamage): int
