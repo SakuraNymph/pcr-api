@@ -143,6 +143,113 @@ class TeamApiTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_d_stage_lineup_options_filter_by_boss(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-13 12:00:00'));
+        $this->createGameRole(211, 'AB前排', 1, 500);
+        $this->createGameRole(212, 'AB中排', 1, 300);
+
+        $this->postJson('/api/admin/game/teams', $this->batchPayload(
+            stage: 4,
+            bosses: [1],
+            damage: 5000,
+            roles: [211, 212],
+            link: 'https://example.com/d-boss-1',
+        ))->assertOk();
+        $bossOneTeam = Team::query()->where('stage', 4)->where('boss', 1)->firstOrFail();
+
+        $this->postJson('/api/admin/game/teams', $this->batchPayload(
+            stage: 4,
+            bosses: [2],
+            damage: 5000,
+            roles: [211, 212],
+            link: 'https://example.com/d-boss-2',
+        ))->assertOk();
+
+        $this->getJson('/api/admin/game/teams/d-stage-lineups/options?prefix=AB&stage=4&boss[]=1')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.team_id', $bossOneTeam->id);
+
+        Carbon::setTestNow();
+    }
+
+    public function test_bc_stage_lineup_options_merge_bc_stages_and_filter_by_boss(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-13 12:00:00'));
+        $this->createGameRole(221, 'AB一', 1, 500);
+        $this->createGameRole(222, 'AB二', 1, 400);
+        $this->createGameRole(223, 'AB三', 1, 300);
+        $this->createGameRole(224, 'AB四', 1, 200);
+        $this->createGameRole(225, 'AB五', 1, 100);
+
+        $this->postJson('/api/admin/game/teams', $this->batchPayload(
+            stage: 2,
+            bosses: [2],
+            damage: null,
+            roles: [221, 222],
+            link: 'https://example.com/b2',
+        ))->assertOk();
+        $this->postJson('/api/admin/game/teams', $this->batchPayload(
+            stage: 3,
+            bosses: [2],
+            damage: null,
+            roles: [223, 224],
+            link: 'https://example.com/c2',
+        ))->assertOk();
+        $this->postJson('/api/admin/game/teams', $this->batchPayload(
+            stage: 2,
+            bosses: [1],
+            damage: null,
+            roles: [225, 221],
+            link: 'https://example.com/b1',
+        ))->assertOk();
+        $this->postJson('/api/admin/game/teams', $this->batchPayload(
+            stage: 3,
+            bosses: [3],
+            damage: null,
+            roles: [225, 222],
+            link: 'https://example.com/c3',
+        ))->assertOk();
+
+        foreach ([2, 3] as $stage) {
+            $response = $this->getJson(
+                "/api/admin/game/teams/d-stage-lineups/options?prefix=AB&stage={$stage}&boss[]=2"
+            )
+                ->assertOk()
+                ->assertJsonCount(2, 'data');
+
+            $teamKeys = collect($response->json('data'))
+                ->pluck('team_key')
+                ->sort()
+                ->values()
+                ->all();
+            $this->assertSame(['221,222', '223,224'], $teamKeys);
+        }
+
+        $this->postJson('/api/admin/game/teams', $this->batchPayload(
+            stage: 2,
+            bosses: [3],
+            damage: null,
+            roles: [221, 223],
+            link: 'https://example.com/b3',
+        ))->assertOk();
+
+        $response = $this->getJson(
+            '/api/admin/game/teams/d-stage-lineups/options?prefix=AB&stage=2&boss[]=2&boss[]=3'
+        )
+            ->assertOk()
+            ->assertJsonCount(4, 'data');
+        $teamKeys = collect($response->json('data'))
+            ->pluck('team_key')
+            ->sort()
+            ->values()
+            ->all();
+        $this->assertSame(['221,222', '221,223', '222,225', '223,224'], $teamKeys);
+
+        Carbon::setTestNow();
+    }
+
     public function test_list_includes_zero_atk_in_physical_and_magic_and_sorts_default_list(): void
     {
         $this->postJson('/api/admin/game/teams', $this->batchPayload(stage: 2, bosses: [2], damage: 5000, roles: [103, 104]))->assertOk();

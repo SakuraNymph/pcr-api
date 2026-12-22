@@ -136,13 +136,17 @@ class TeamService
         );
     }
 
-    /** Find current-month visible D-stage lineups by the leftmost role nickname prefix. */
-    public function dStageLineupOptions(string $prefix): Collection
+    /** Find current-month visible lineups by stage group, boss and leftmost role nickname prefix. */
+    public function dStageLineupOptions(string $prefix, int $stage = 4, array $bosses = []): Collection
     {
         $now = now();
+        $stages = $stage === 4 ? [4] : [2, 3];
+        $bosses = array_values(array_unique(array_map('intval', $bosses)));
+
         $teams = Team::query()
             ->with(['teamRoles.role'])
-            ->where('stage', 4)
+            ->whereIn('stage', $stages)
+            ->when($bosses !== [], fn (Builder $query) => $query->whereIn('boss', $bosses))
             ->where('blade_type', Team::BLADE_FULL)
             ->where('status', 1)
             ->whereYear('created_at', $now->year)

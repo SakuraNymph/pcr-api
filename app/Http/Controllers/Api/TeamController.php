@@ -46,11 +46,21 @@ class TeamController extends Controller
         return $this->success($this->teamService->list($data, $page, $perPage));
     }
 
-    /** 本月 D 阶段阵容首角色候选。 */
+    /** 本月阵容首角色候选。 */
     public function dStageLineupOptions(Request $request)
     {
-        $data = $request->validate(['prefix' => ['required', 'string', 'max:64']]);
-        return $this->success($this->teamService->dStageLineupOptions($data['prefix']));
+        $data = $request->validate([
+            'prefix' => ['required', 'string', 'max:64'],
+            'stage' => ['nullable', 'integer', 'in:2,3,4'],
+            'boss' => ['nullable', 'array', 'min:1'],
+            'boss.*' => ['integer', 'between:1,5'],
+        ]);
+
+        return $this->success($this->teamService->dStageLineupOptions(
+            $data['prefix'],
+            (int) ($data['stage'] ?? 4),
+            array_map('intval', $data['boss'] ?? [])
+        ));
     }
 
     /** 获取单条作业详情 */
