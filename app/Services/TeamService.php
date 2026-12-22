@@ -209,36 +209,39 @@ class TeamService
                     $damage = $this->damageFor($stage, $boss, $record['damage'] ?? null);
                     $mode = $this->modeForDifficulty($difficulty);
 
-                    // Serialize matching submissions, including the first insert when no team exists yet.
-                    DB::table('team_signature_locks')->insertOrIgnore([
-                        'year_month' => $yearMonth,
-                        'team_key' => $teamKey,
-                        'mode' => $mode,
-                        'stage' => $stage,
-                        'boss' => $boss,
-                        'blade_type' => $bladeType,
-                    ]);
-                    DB::table('team_signature_locks')
-                        ->where('year_month', $yearMonth)
-                        ->where('team_key', $teamKey)
-                        ->where('stage', $stage)
-                        ->where('boss', $boss)
-                        ->where('blade_type', $bladeType)
-                        ->lockForUpdate()
-                        ->first();
+                    $team = null;
+                    if ($bladeType !== Team::BLADE_TAIL) {
+                        // Serialize matching submissions, including the first insert when no team exists yet.
+                        DB::table('team_signature_locks')->insertOrIgnore([
+                            'year_month' => $yearMonth,
+                            'team_key' => $teamKey,
+                            'mode' => $mode,
+                            'stage' => $stage,
+                            'boss' => $boss,
+                            'blade_type' => $bladeType,
+                        ]);
+                        DB::table('team_signature_locks')
+                            ->where('year_month', $yearMonth)
+                            ->where('team_key', $teamKey)
+                            ->where('stage', $stage)
+                            ->where('boss', $boss)
+                            ->where('blade_type', $bladeType)
+                            ->lockForUpdate()
+                            ->first();
 
-                    $team = Team::query()
-                        ->where('uid', 0)
-                        ->where('stage', $stage)
-                        ->where('boss', $boss)
-                        ->where('team_key', $teamKey)
-                        ->where('blade_type', $bladeType)
-                        ->where('created_at', '>=', $monthStart)
-                        ->where('created_at', '<', $nextMonthStart)
-                        ->orderByDesc('status')
-                        ->orderBy('id')
-                        ->lockForUpdate()
-                        ->first();
+                        $team = Team::query()
+                            ->where('uid', 0)
+                            ->where('stage', $stage)
+                            ->where('boss', $boss)
+                            ->where('team_key', $teamKey)
+                            ->where('blade_type', $bladeType)
+                            ->where('created_at', '>=', $monthStart)
+                            ->where('created_at', '<', $nextMonthStart)
+                            ->orderByDesc('status')
+                            ->orderBy('id')
+                            ->lockForUpdate()
+                            ->first();
+                    }
 
                     if (!$team) {
                         $team = Team::create([

@@ -313,6 +313,68 @@ class TeamApiTest extends TestCase
             ->assertJsonPath('data.data.0.boss', 1);
     }
 
+    public function test_tail_team_submissions_always_create_separate_teams(): void
+    {
+        $firstPayload = $this->batchPayload(
+            stage: 4,
+            bosses: [1],
+            damage: 5000,
+            author: '尾刀作者甲',
+            link: 'https://example.com/tail-first',
+        );
+        $firstPayload['records'][0]['blade_type'] = Team::BLADE_TAIL;
+        $firstPayload['records'][0]['tail_time'] = 45;
+
+        $secondPayload = $this->batchPayload(
+            stage: 4,
+            bosses: [1],
+            damage: 6000,
+            author: '尾刀作者乙',
+            link: 'https://example.com/tail-second',
+        );
+        $secondPayload['records'][0]['blade_type'] = Team::BLADE_TAIL;
+        $secondPayload['records'][0]['tail_time'] = 45;
+
+        $this->postJson('/api/admin/game/teams', $firstPayload)->assertOk();
+        $this->postJson('/api/admin/game/teams', $secondPayload)->assertOk();
+
+        $batchPayload = $this->batchPayload(
+            stage: 4,
+            bosses: [1],
+            damage: 7000,
+            author: '尾刀作者丙',
+            link: 'https://example.com/tail-batch',
+        );
+        $batchPayload['records'][0]['blade_type'] = Team::BLADE_TAIL;
+        $batchPayload['records'][0]['tail_time'] = 45;
+        $batchPayload['records'][] = [
+            'stage' => 4,
+            'boss' => [1],
+            'difficulty' => 1,
+            'damage' => 8000,
+            'blade_type' => Team::BLADE_TAIL,
+            'tail_time' => 60,
+            'roles' => [101, 102],
+        ];
+        $this->postJson('/api/admin/game/teams', $batchPayload)
+            ->assertOk()
+            ->assertJsonPath('data.count', 2);
+
+        $this->assertDatabaseCount('teams', 4);
+        $this->assertDatabaseCount('team_roles', 8);
+        $this->assertDatabaseCount('team_links', 4);
+        foreach (Team::query()->withCount(['teamRoles', 'links'])->get() as $team) {
+            $this->assertSame(2, $team->team_roles_count);
+            $this->assertSame(1, $team->links_count);
+        }
+
+        $response = $this->getJson('/api/game/teams?blade_type=2')->assertOk();
+        $teams = collect($response->json('data'));
+        $this->assertCount(4, $teams);
+        $this->assertSame([45, 45, 45, 60], $teams->pluck('tail_time')->sort()->values()->all());
+        $this->assertTrue($teams->every(fn (array $team): bool => count($team['link']) === 1));
+    }
+
     public function test_matching_signature_in_same_batch_reuses_team_and_uses_highest_damage(): void
     {
         $payload = $this->batchPayload(stage: 4, bosses: [1], damage: 5000);
