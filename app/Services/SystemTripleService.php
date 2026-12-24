@@ -7,8 +7,10 @@ use App\Models\UserRolePool;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use LogicException;
+use Throwable;
 
 class SystemTripleService
 {
@@ -340,12 +342,12 @@ class SystemTripleService
         $rows = $this->teamSource->highRows($yearMonth);
         $signature = $this->teamContext->formalSourceSignature($rows);
         $source = $this->decodeFormalSourcePayload(
-            Cache::get($sourceKey),
+            $this->getFormalCache($sourceKey),
             $yearMonth,
             $signature
         );
         $made = $this->planner->decodeFormalPayload(
-            Cache::get($makeTeamsKey),
+            $this->getFormalCache($makeTeamsKey),
             $yearMonth,
             $signature
         );
@@ -371,12 +373,12 @@ class SystemTripleService
                 $locked = true;
             } catch (LockTimeoutException) {
                 $source = $this->decodeFormalSourcePayload(
-                    Cache::get($sourceKey),
+                    $this->getFormalCache($sourceKey),
                     $yearMonth,
                     $signature
                 );
                 $made = $this->planner->decodeFormalPayload(
-                    Cache::get($makeTeamsKey),
+                    $this->getFormalCache($makeTeamsKey),
                     $yearMonth,
                     $signature
                 );
@@ -407,12 +409,12 @@ class SystemTripleService
             $rows = $this->teamSource->highRows($yearMonth);
             $signature = $this->teamContext->formalSourceSignature($rows);
             $source = $this->decodeFormalSourcePayload(
-                Cache::get($sourceKey),
+                $this->getFormalCache($sourceKey),
                 $yearMonth,
                 $signature
             );
             $made = $this->planner->decodeFormalPayload(
-                Cache::get($makeTeamsKey),
+                $this->getFormalCache($makeTeamsKey),
                 $yearMonth,
                 $signature
             );
@@ -447,17 +449,8 @@ class SystemTripleService
                 self::PUBLIC_CACHE_TTL_DAYS
             );
 
-            Cache::put(
-                $makeTeamsKey,
-                $makePayload,
-                $expiresAt
-            );
-
-            Cache::put(
-                $sourceKey,
-                $sourcePayload,
-                $expiresAt
-            );
+            $this->putFormalCache($makeTeamsKey, $makePayload, $expiresAt);
+            $this->putFormalCache($sourceKey, $sourcePayload, $expiresAt);
 
             return $this->formalContext(
                 $yearMonth,
@@ -469,6 +462,56 @@ class SystemTripleService
             if ($locked) {
                 $lock->release();
             }
+        }
+    }
+
+    private function getFormalCache(string $key): mixed
+    {
+        try {
+            $cached = Cache::get($key);
+        } catch (Throwable $e) {
+            Log::warning('System triple cache read failed.', [
+                'key' => $key,
+                'exception' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+
+        if (! is_array($cached) || ($cached['__gz'] ?? null) !== 1) {
+            return $cached;
+        }
+
+        $binary = base64_decode((string) ($cached['data'] ?? ''), true);
+        $serialized = $binary === false ? false : @gzuncompress($binary);
+
+        if ($serialized === false) {
+            return null;
+        }
+
+        $payload = @unserialize($serialized, ['allowed_classes' => false]);
+
+        return is_array($payload) ? $payload : null;
+    }
+
+    private function putFormalCache(
+        string $key,
+        array $payload,
+        mixed $expiresAt
+    ): void {
+        try {
+            $compressed = gzcompress(serialize($payload), 6);
+
+            $value = $compressed !== false
+                ? ['__gz' => 1, 'data' => base64_encode($compressed)]
+                : $payload;
+
+            Cache::put($key, $value, $expiresAt);
+        } catch (Throwable $e) {
+            Log::warning('System triple cache write failed.', [
+                'key' => $key,
+                'exception' => $e->getMessage(),
+            ]);
         }
     }
 

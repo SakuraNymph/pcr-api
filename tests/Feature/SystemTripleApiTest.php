@@ -2387,7 +2387,9 @@ class SystemTripleApiTest extends TestCase
     private function formalSourceCache(
         string $yearMonth = '202610'
     ): array {
-        $payload = Cache::get('systemTripleTeams:'.$yearMonth);
+        $payload = $this->decodeFormalCache(
+            Cache::get('systemTripleTeams:'.$yearMonth)
+        );
         $this->assertIsArray($payload);
 
         return $payload;
@@ -2417,12 +2419,83 @@ class SystemTripleApiTest extends TestCase
     private function formalMakeTeamsCache(
         string $yearMonth = '202610'
     ): array {
-        $payload = Cache::get(
-            'systemTripleTeamsMakeTeams:'.$yearMonth
+        $payload = $this->decodeFormalCache(
+            Cache::get('systemTripleTeamsMakeTeams:'.$yearMonth)
         );
         $this->assertIsArray($payload);
 
         return $payload;
+    }
+
+    private function decodeFormalCache(mixed $cached): mixed
+    {
+        if (! is_array($cached) || ($cached['__gz'] ?? null) !== 1) {
+            return $cached;
+        }
+
+        $binary = base64_decode((string) ($cached['data'] ?? ''), true);
+        $serialized = $binary === false ? false : gzuncompress($binary);
+
+        return $serialized === false ? null : unserialize($serialized);
+    }
+
+    public function test_formal_cache_is_compressed_and_legacy_uncompressed_cache_is_readable(): void
+    {
+        $poolId = $this->createRolePool($this->user->id, range(1, 9));
+        $first = $this->createTeam(1, 100, 1, [1 => 1, 2 => 1, 3 => 1]);
+        $second = $this->createTeam(2, 100, 1, [4 => 1, 5 => 1, 6 => 1]);
+        $third = $this->createTeam(3, 100, 1, [7 => 1, 8 => 1, 9 => 1]);
+        $this->createLink($first, 1);
+        $this->createLink($second, 1);
+        $this->createLink($third, 1);
+
+        Sanctum::actingAs($this->user);
+        $this->postJson(self::URL, ['accountId' => $poolId])
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+
+        $rawMake = Cache::get('systemTripleTeamsMakeTeams:202610');
+        $this->assertIsArray($rawMake);
+        $this->assertSame(1, $rawMake['__gz'] ?? null);
+
+        Cache::put(
+            'systemTripleTeamsMakeTeams:202610',
+            $this->formalMakeTeamsCache(),
+            now()->addDays(30)
+        );
+        Cache::put(
+            'systemTripleTeams:202610',
+            $this->formalSourceCache(),
+            now()->addDays(30)
+        );
+
+        $this->postJson(self::URL, ['accountId' => $poolId])
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+    }
+
+    public function test_cache_write_failure_does_not_break_system_triple_response(): void
+    {
+        $repository = \Mockery::mock(
+            \Illuminate\Contracts\Cache\Repository::class
+        );
+        $repository->shouldReceive('put')->andThrow(
+            new \RuntimeException('Data too long for column value')
+        );
+        Cache::shouldReceive('store')->andReturn($repository);
+
+        $method = new \ReflectionMethod(
+            SystemTripleService::class,
+            'putFormalCache'
+        );
+        $method->invoke(
+            app(SystemTripleService::class),
+            'test-key',
+            ['payload' => 'value'],
+            now()->addDay()
+        );
+
+        $this->assertTrue(true);
     }
 
     /**
