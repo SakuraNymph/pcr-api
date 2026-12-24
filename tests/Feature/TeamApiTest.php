@@ -393,6 +393,38 @@ class TeamApiTest extends TestCase
         }
     }
 
+    public function test_public_team_list_without_blade_type_returns_full_and_tail_blades(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-15 12:00:00'));
+
+        try {
+            $this->postJson('/api/admin/game/teams', $this->batchPayload(stage: 4, bosses: [1], damage: 12000))->assertOk();
+
+            $tailPayload = $this->batchPayload(stage: 4, bosses: [2], damage: 8000);
+            $tailPayload['records'][0]['blade_type'] = Team::BLADE_TAIL;
+            $tailPayload['records'][0]['tail_time'] = 30;
+            $this->postJson('/api/admin/game/teams', $tailPayload)->assertOk();
+
+            $this->getJson('/api/game/teams')
+                ->assertOk()
+                ->assertJsonCount(2, 'data')
+                ->assertJsonPath('data.0.blade_type', Team::BLADE_FULL)
+                ->assertJsonPath('data.1.blade_type', Team::BLADE_TAIL);
+
+            $this->getJson('/api/game/teams?blade_type=1')
+                ->assertOk()
+                ->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.blade_type', Team::BLADE_FULL);
+
+            $this->getJson('/api/game/teams?blade_type=2')
+                ->assertOk()
+                ->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.blade_type', Team::BLADE_TAIL);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_duplicate_admin_signature_reuses_team_and_keeps_each_source_link(): void
     {
         $this->postJson('/api/admin/game/teams', $this->batchPayload(stage: 4, bosses: [1], damage: 5000))

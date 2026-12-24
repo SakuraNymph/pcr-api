@@ -34,14 +34,28 @@ class PublicTeamController extends Controller
             }
         }
 
-        // 刀类型：默认整刀，仅允许 1=整刀、2=尾刀。
-        $bladeType = (int) $request->query('blade_type', Team::BLADE_FULL);
-        if (! in_array($bladeType, [Team::BLADE_FULL, Team::BLADE_TAIL], true)) {
-            $bladeType = Team::BLADE_FULL;
+        // 刀类型：不传时同时返回整刀与尾刀（供首页本地切换）；
+        // 1=整刀、2=尾刀；非法值保留原有回退逻辑（按整刀处理）。
+        $bladeType = null;
+        $rawBladeType = $request->query('blade_type');
+
+        if ($rawBladeType !== null && $rawBladeType !== '') {
+            $bladeType = (int) $rawBladeType;
+
+            if (! in_array($bladeType, [Team::BLADE_FULL, Team::BLADE_TAIL], true)) {
+                $bladeType = Team::BLADE_FULL;
+            }
         }
 
         // 通过 Service 获取系统作业。
-        $data = $teamQueryService->getSystemTeams($uid, $bladeType);
+        if ($bladeType === null) {
+            $data = array_merge(
+                $teamQueryService->getSystemTeams($uid, Team::BLADE_FULL),
+                $teamQueryService->getSystemTeams($uid, Team::BLADE_TAIL)
+            );
+        } else {
+            $data = $teamQueryService->getSystemTeams($uid, $bladeType);
+        }
 
         return response()->json([
             'status' => 0,
