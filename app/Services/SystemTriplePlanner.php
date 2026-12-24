@@ -4,7 +4,7 @@ namespace App\Services;
 
 final class SystemTriplePlanner
 {
-    public const CACHE_VERSION = 6;
+    public const CACHE_VERSION = 7;
 
     public const RESULT_LIMIT = 10;
 
@@ -470,7 +470,7 @@ final class SystemTriplePlanner
         }
     }
 
-    private function ensureMinimumMemoryLimit(): void
+    public function ensureMinimumMemoryLimit(): void
     {
         $limit = trim((string) ini_get('memory_limit'));
 
@@ -501,7 +501,7 @@ final class SystemTriplePlanner
      * @return array<int, array<int, int>>
      */
     public function filterPublic(
-        array $combinations,
+        array|SystemTripleCombinationList $combinations,
         array $groups,
         int $difficulty,
         array $bossMap = [],
@@ -577,7 +577,7 @@ final class SystemTriplePlanner
      * @return array<int, array{team_ids: array<int, int>, borrows: array<int, int>}>
      */
     public function matchAccount(
-        array $combinations,
+        array|SystemTripleCombinationList $combinations,
         array $groups,
         int $difficulty,
         array $snapshots,
@@ -781,7 +781,11 @@ final class SystemTriplePlanner
             'year_month' => $yearMonth,
             'signature' => $signature,
             'labels' => self::DIFFICULTIES,
-            'combinations' => $this->encode($built['combinations']),
+            'combinations' => $built['combinations'] instanceof SystemTripleCombinationList
+                ? $built['combinations']
+                : SystemTripleCombinationList::fromRecords(
+                    $built['combinations']
+                ),
             'groups' => $groups,
             'range_groups' => $rangeGroups,
             'stats' => $built['stats'],
@@ -830,7 +834,14 @@ final class SystemTriplePlanner
             ));
         }
 
-        $combinations = $this->decode($payload['combinations'] ?? null);
+        if ($payload['combinations'] instanceof SystemTripleCombinationList) {
+            $combinations = $payload['combinations'];
+        } else {
+            $decoded = $this->decode($payload['combinations'] ?? null);
+            $combinations = $decoded !== null
+                ? SystemTripleCombinationList::fromRecords($decoded)
+                : null;
+        }
 
         if ($combinations === null) {
             return null;
@@ -839,7 +850,7 @@ final class SystemTriplePlanner
         foreach ([$groups, $rangeGroups] as $groupSet) {
             foreach ($groupSet as $indexes) {
                 foreach ($indexes as $index) {
-                    if (! isset($combinations[$index])) {
+                    if (! $combinations->offsetExists($index)) {
                         return null;
                     }
                 }

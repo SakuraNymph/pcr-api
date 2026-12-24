@@ -336,6 +336,8 @@ class SystemTripleService
      */
     private function loadPublicContext(string $yearMonth): array
     {
+        $this->planner->ensureMinimumMemoryLimit();
+
         $sourceKey = $this->sourceCacheKey($yearMonth);
         $makeTeamsKey = $this->makeTeamsCacheKey($yearMonth);
         $lockKey = $this->lockCacheKey($yearMonth);
@@ -489,7 +491,9 @@ class SystemTripleService
             return null;
         }
 
-        $payload = @unserialize($serialized, ['allowed_classes' => false]);
+        $payload = @unserialize($serialized, [
+            'allowed_classes' => [SystemTripleCombinationList::class],
+        ]);
 
         return is_array($payload) ? $payload : null;
     }
