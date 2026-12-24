@@ -12,6 +12,63 @@ namespace App\Services;
 final class SystemTeamDamage
 {
     /**
+     * 从快照已有链接中取难度范围最高伤害。
+     *
+     * 快照负责保留各入口既有的链接读取与状态口径，本方法不再二次过滤状态。
+     * 难度为 0 表示不限制难度。
+     */
+    public function maxDamageForDifficultyRange(
+        array $snapshot,
+        int $difficulty
+    ): ?int {
+        $maximum = null;
+
+        foreach (($snapshot['links'] ?? []) as $link) {
+            $linkDifficulty = (int) ($link['difficulty'] ?? 0);
+
+            if (
+                $difficulty > 0
+                && (
+                    $linkDifficulty < 1
+                    || $linkDifficulty > $difficulty
+                )
+            ) {
+                continue;
+            }
+
+            $damage = (int) ($link['damage'] ?? 0);
+            $maximum = $maximum === null
+                ? $damage
+                : max($maximum, $damage);
+        }
+
+        return $maximum;
+    }
+
+    /**
+     * 从快照已有链接中取指定精确难度的最高伤害。
+     */
+    public function maxDamageForExactDifficulty(
+        array $snapshot,
+        int $difficulty
+    ): ?int {
+        $maximum = null;
+
+        foreach (($snapshot['links'] ?? []) as $link) {
+            if ((int) ($link['difficulty'] ?? 0) !== $difficulty) {
+                continue;
+            }
+
+            $damage = (int) ($link['damage'] ?? 0);
+            $maximum = $maximum === null
+                ? $damage
+                : max($maximum, $damage);
+        }
+
+        return $maximum;
+    }
+
+    /**
      * @param  array<string, mixed>  $snapshot
      * @return array<int, int> 键 0 为全部可见链接最大值，键 1-5 为对应难度最大值
      */

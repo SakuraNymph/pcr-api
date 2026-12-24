@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Cache;
 
 class SystemSixHitService
 {
-    private const ALGORITHM_VERSION = 11;
+    private const ALGORITHM_VERSION = 12;
 
     private const RESULT_CACHE_TTL_SECONDS = 3600;
 
@@ -44,7 +44,8 @@ class SystemSixHitService
         int $stage = 0,
         int $atkType = 0,
         array $lockedIds = [],
-        array $hiddenIds = []
+        array $hiddenIds = [],
+        bool $strictDifficulty = false
     ): array {
         $pool = UserRolePool::query()
             ->where('uid', $uid)
@@ -68,7 +69,8 @@ class SystemSixHitService
             $uid,
             $accountId,
             $this->hashRoleIds($roles),
-            $roleSet
+            $roleSet,
+            $strictDifficulty
         );
     }
 
@@ -86,7 +88,8 @@ class SystemSixHitService
         int $stage = 0,
         int $atkType = 0,
         array $lockedIds = [],
-        array $hiddenIds = []
+        array $hiddenIds = [],
+        bool $strictDifficulty = false
     ): array {
         $yearMonth = $this->teamContext->monthRange(true)[2];
 
@@ -99,7 +102,12 @@ class SystemSixHitService
             $atkType,
             SystemSixHitPlanner::ENDPOINT_PREVIOUS,
             $lockedIds,
-            $hiddenIds
+            $hiddenIds,
+            null,
+            null,
+            null,
+            null,
+            $strictDifficulty
         );
     }
 
@@ -124,12 +132,15 @@ class SystemSixHitService
         ?int $uid = null,
         ?int $accountId = null,
         ?string $rolePoolHash = null,
-        ?array $accountRoles = null
+        ?array $accountRoles = null,
+        bool $strictDifficulty = false
     ): array {
         $lowRows = $this->teamSource->lowRows($yearMonth);
+        $highSourceRows = $this->teamSource->highRows($yearMonth);
         $highRows = $this->filterSourceRowsByDifficulty(
-            $this->teamSource->highRows($yearMonth),
-            $difficulty
+            $highSourceRows,
+            $difficulty,
+            $strictDifficulty && $difficulty > 0
         );
         $lowState = $this->teamContext->buildSnapshotStateFromRows(
             $lowRows,
@@ -146,7 +157,12 @@ class SystemSixHitService
             $lockedIds,
             $snapshots
         );
-        $sourceSignature = $this->sourceSignature($lowState, $highState);
+        $sourceSignature = $this->sourceSignature(
+            $lowState,
+            $highState,
+            $lowRows,
+            $highSourceRows
+        );
         $filters = $this->normalizeFilters(
             $lowBosses,
             $highBosses,
@@ -165,7 +181,8 @@ class SystemSixHitService
             $uid,
             $accountId,
             $rolePoolHash,
-            $filterHash
+            $filterHash,
+            $strictDifficulty
         );
         $cached = $this->findResultCache($cacheKey);
 
@@ -174,7 +191,8 @@ class SystemSixHitService
                 $cached,
                 $snapshots,
                 $accountRoles,
-                $difficulty
+                $difficulty,
+                $strictDifficulty
             );
         }
 
@@ -196,7 +214,8 @@ class SystemSixHitService
                         $cached,
                         $snapshots,
                         $accountRoles,
-                        $difficulty
+                        $difficulty,
+                        $strictDifficulty
                     );
                 }
             }
@@ -208,7 +227,8 @@ class SystemSixHitService
                     $cached,
                     $snapshots,
                     $accountRoles,
-                    $difficulty
+                    $difficulty,
+                    $strictDifficulty
                 );
             }
 
@@ -224,7 +244,8 @@ class SystemSixHitService
                 $highLockedIds,
                 $hiddenIds,
                 $endpoint,
-                $difficulty
+                $difficulty,
+                $strictDifficulty
             );
 
             if ($locked) {
@@ -235,7 +256,8 @@ class SystemSixHitService
                 $results,
                 $snapshots,
                 $accountRoles,
-                $difficulty
+                $difficulty,
+                $strictDifficulty
             );
         } finally {
             if ($locked) {
@@ -262,7 +284,8 @@ class SystemSixHitService
      */
     private function filterSourceRowsByDifficulty(
         array $rows,
-        int $difficulty
+        int $difficulty,
+        bool $strictDifficulty = false
     ): array {
         if ($difficulty <= 0) {
             return $rows;
@@ -277,7 +300,15 @@ class SystemSixHitService
             }
 
             foreach (($rows['links'][$teamId] ?? []) as $link) {
-                if ((int) ($link['difficulty'] ?? 0) === $difficulty) {
+                $linkDifficulty = (int) ($link['difficulty'] ?? 0);
+                $allowed = $strictDifficulty
+                    ? $linkDifficulty === $difficulty
+                    : (
+                        $linkDifficulty >= 1
+                        && $linkDifficulty <= $difficulty
+                    );
+
+                if ($allowed) {
                     $teams[$teamId] = $team;
                     break;
                 }
@@ -295,7 +326,9 @@ class SystemSixHitService
      */
     private function sourceSignature(
         array $lowState,
-        array $highState
+        array $highState,
+        array $lowRows,
+        array $highRows
     ): string {
         $createdAt = [];
 
@@ -314,8 +347,39 @@ class SystemSixHitService
             'algorithm_version' => self::ALGORITHM_VERSION,
             'low' => $lowState['signature'],
             'high' => $highState['signature'],
+            'links' => [
+                'low' => $this->linkDigest($lowRows),
+                'high' => $this->linkDigest($highRows),
+            ],
             'created_at' => $createdAt,
         ], JSON_THROW_ON_ERROR));
+    }
+
+    private function linkDigest(array $rows): string
+    {
+        $links = [];
+
+        foreach (($rows['links'] ?? []) as $teamId => $teamLinks) {
+            foreach ($teamLinks as $link) {
+                $links[] = [
+                    (int) $teamId,
+                    (int) ($link['id'] ?? 0),
+                    (int) ($link['difficulty'] ?? 0),
+                    (int) ($link['damage'] ?? 0),
+                    (int) ($link['status'] ?? 0),
+                ];
+            }
+        }
+
+        usort(
+            $links,
+            static fn (array $left, array $right): int => $left <=> $right
+        );
+
+        return hash('sha256', json_encode(
+            $links,
+            JSON_THROW_ON_ERROR
+        ));
     }
 
     /**
@@ -328,7 +392,8 @@ class SystemSixHitService
         array $results,
         array $snapshots,
         ?array $accountRoles,
-        int $difficulty = 0
+        int $difficulty = 0,
+        bool $strictDifficulty = false
     ): array {
         $presented = [];
 
@@ -352,7 +417,8 @@ class SystemSixHitService
                         $snapshots,
                         $borrows,
                         $accountRoles,
-                        $difficulty
+                        $difficulty,
+                        $strictDifficulty
                     ),
                 ];
             }
@@ -414,11 +480,13 @@ class SystemSixHitService
         ?int $uid,
         ?int $accountId,
         ?string $rolePoolHash,
-        string $filterHash
+        string $filterHash,
+        bool $strictDifficulty
     ): string {
         return hash('sha256', json_encode([
             'year_month' => $yearMonth,
             'difficulty' => $difficulty,
+            'strict_difficulty' => $strictDifficulty,
             'source_signature' => $sourceSignature,
             'endpoint' => $endpoint,
             'uid' => $uid,

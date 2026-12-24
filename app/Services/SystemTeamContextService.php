@@ -341,6 +341,37 @@ final class SystemTeamContextService
         return false;
     }
 
+    public function snapshotHasAllowedDifficulty(
+        array $snapshot,
+        int $difficulty,
+        bool $strictDifficulty = false
+    ): bool {
+        foreach (($snapshot['links'] ?? []) as $link) {
+            $linkDifficulty = (int) ($link['difficulty'] ?? 0);
+
+            if ($difficulty <= 0) {
+                return true;
+            }
+
+            if (
+                $strictDifficulty
+                && $linkDifficulty === $difficulty
+            ) {
+                return true;
+            }
+
+            if (
+                ! $strictDifficulty
+                && $linkDifficulty >= 1
+                && $linkDifficulty <= $difficulty
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * 批量读取复制作业的来源系统作业链接。
      *

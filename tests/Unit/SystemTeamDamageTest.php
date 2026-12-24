@@ -68,6 +68,100 @@ class SystemTeamDamageTest extends TestCase
         $this->assertSame(12345, $damage[1]);
     }
 
+    public function test_range_damage_takes_highest_allowed_link(): void
+    {
+        $service = new SystemTeamDamage();
+        $snapshot = [
+            'damage' => 99999,
+            'links' => [
+                $this->link(1, 1800),
+                $this->link(2, 1700),
+                $this->link(3, 1600),
+                $this->link(4, 2000),
+                $this->link(5, 2200),
+            ],
+        ];
+
+        $this->assertSame(1800, $service->maxDamageForDifficultyRange(
+            $snapshot,
+            1
+        ));
+        $this->assertSame(1800, $service->maxDamageForDifficultyRange(
+            $snapshot,
+            3
+        ));
+        $this->assertSame(2200, $service->maxDamageForDifficultyRange(
+            $snapshot,
+            5
+        ));
+    }
+
+    public function test_exact_damage_takes_highest_link_at_selected_difficulty(): void
+    {
+        $service = new SystemTeamDamage();
+        $snapshot = [
+            'damage' => 99999,
+            'links' => [
+                $this->link(1, 1800),
+                $this->link(3, 1600),
+                $this->link(3, 1900),
+                $this->link(4, 2000),
+            ],
+        ];
+
+        $this->assertSame(1900, $service->maxDamageForExactDifficulty(
+            $snapshot,
+            3
+        ));
+        $this->assertNull($service->maxDamageForExactDifficulty(
+            $snapshot,
+            2
+        ));
+    }
+
+    public function test_new_damage_methods_do_not_fall_back_to_team_damage(): void
+    {
+        $service = new SystemTeamDamage();
+        $snapshot = [
+            'damage' => 99999,
+            'links' => [
+                $this->link(1, 0),
+            ],
+        ];
+
+        $this->assertSame(0, $service->maxDamageForDifficultyRange(
+            $snapshot,
+            1
+        ));
+        $this->assertSame(0, $service->maxDamageForExactDifficulty(
+            $snapshot,
+            1
+        ));
+        $this->assertSame(0, $service->maxDamageForDifficultyRange(
+            $snapshot,
+            3
+        ));
+        $this->assertNull($service->maxDamageForExactDifficulty(
+            $snapshot,
+            3
+        ));
+    }
+
+    public function test_new_damage_methods_return_null_without_links(): void
+    {
+        $service = new SystemTeamDamage();
+        $snapshot = ['damage' => 99999, 'links' => []];
+
+        $this->assertNull($service->maxDamageForDifficultyRange(
+            $snapshot,
+            3
+        ));
+        $this->assertNull($service->maxDamageForExactDifficulty(
+            $snapshot,
+            3
+        ));
+    }
+
     /**
      * @param  array<string, mixed>  $snapshot
      * @return array<int, int>

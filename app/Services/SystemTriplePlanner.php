@@ -4,7 +4,7 @@ namespace App\Services;
 
 final class SystemTriplePlanner
 {
-    public const CACHE_VERSION = 5;
+    public const CACHE_VERSION = 6;
 
     public const RESULT_LIMIT = 10;
 
@@ -31,6 +31,7 @@ final class SystemTriplePlanner
      * @return array{
      *     combinations: array<int, array<string, mixed>>,
      *     groups: array<int|string, array<int, int>>,
+     *     range_groups: array<int, array<int, int>>,
      *     stats: array<string, int>
      * }
      */
@@ -54,11 +55,19 @@ final class SystemTriplePlanner
             5 => [],
             'all' => [],
         ];
+        $rangeGroups = [
+            1 => [],
+            2 => [],
+            3 => [],
+            4 => [],
+            5 => [],
+        ];
 
         if ($count < 3) {
             return [
                 'combinations' => [],
                 'groups' => $groups,
+                'range_groups' => $rangeGroups,
                 'stats' => [
                     'theoretical' => $theoretical,
                     'triangles' => 0,
@@ -85,40 +94,49 @@ final class SystemTriplePlanner
             $context,
             $requireCommonDifficulty,
             null,
+            false,
             $counters
         ) as $record) {
             $records[] = [
                 'team_ids' => $record['team_ids'],
                 'scores' => $record['scores'],
+                'range_scores' => $record['range_scores'],
                 'boss_mask' => $record['boss_mask'],
                 'physical_count' => $record['physical_count'],
                 'magic_count' => $record['magic_count'],
-                '_difficulty_mask' => $record['difficulty_mask'],
+                '_exact_difficulty_mask' => $record['exact_difficulty_mask'],
+                '_range_difficulty_mask' => $record['range_difficulty_mask'],
                 '_order' => $order++,
             ];
         }
 
         usort($records, static function (array $left, array $right): int {
-            return $right['scores'][0] <=> $left['scores'][0]
+            return $right['range_scores'][5]
+                <=> $left['range_scores'][5]
                 ?: $left['_order'] <=> $right['_order'];
         });
 
         $combinations = [];
         $scoresByIndex = [];
+        $rangeScoresByIndex = [];
         $ordersByIndex = [];
 
         foreach ($records as $index => $record) {
-            $difficultyMask = (int) $record['_difficulty_mask'];
+            $exactDifficultyMask = (int) $record['_exact_difficulty_mask'];
+            $rangeDifficultyMask = (int) $record['_range_difficulty_mask'];
             $scoresByIndex[$index] = $record['scores'];
+            $rangeScoresByIndex[$index] = $record['range_scores'];
             $ordersByIndex[$index] = $record['_order'];
             unset(
-                $record['_difficulty_mask'],
+                $record['_exact_difficulty_mask'],
+                $record['_range_difficulty_mask'],
                 $record['_order'],
-                $record['scores']
+                $record['scores'],
+                $record['range_scores']
             );
             $combinations[$index] = [
                 'team_ids' => $record['team_ids'],
-                'score_tenths' => $scoresByIndex[$index][0],
+                'score_tenths' => $rangeScoresByIndex[$index][5],
                 'boss_mask' => $record['boss_mask'],
                 'physical_count' => $record['physical_count'],
                 'magic_count' => $record['magic_count'],
@@ -126,8 +144,16 @@ final class SystemTriplePlanner
             $groups['all'][] = $index;
 
             foreach (array_keys(self::DIFFICULTIES) as $difficulty) {
-                if (($difficultyMask & (1 << ($difficulty - 1))) !== 0) {
+                if (
+                    ($exactDifficultyMask & (1 << ($difficulty - 1))) !== 0
+                ) {
                     $groups[$difficulty][] = $index;
+                }
+
+                if (
+                    ($rangeDifficultyMask & (1 << ($difficulty - 1))) !== 0
+                ) {
+                    $rangeGroups[$difficulty][] = $index;
                 }
             }
         }
@@ -143,11 +169,23 @@ final class SystemTriplePlanner
             });
         }
 
+        foreach (array_keys(self::DIFFICULTIES) as $difficulty) {
+            usort($rangeGroups[$difficulty], static function (
+                int $left,
+                int $right
+            ) use ($rangeScoresByIndex, $ordersByIndex, $difficulty): int {
+                return $rangeScoresByIndex[$right][$difficulty]
+                    <=> $rangeScoresByIndex[$left][$difficulty]
+                    ?: $ordersByIndex[$left] <=> $ordersByIndex[$right];
+            });
+        }
+
         $accepted = count($combinations);
 
         return [
             'combinations' => $combinations,
             'groups' => $groups,
+            'range_groups' => $rangeGroups,
             'stats' => [
                 'theoretical' => $theoretical,
                 'triangles' => $counters['triangles'],
@@ -170,7 +208,8 @@ final class SystemTriplePlanner
     public function enumerate(
         array $snapshots,
         int $difficulty,
-        bool $requireCommonDifficulty = false
+        bool $requireCommonDifficulty = false,
+        ?bool $strictDifficulty = null
     ): \Generator {
         $teams = array_values($snapshots);
 
@@ -190,6 +229,7 @@ final class SystemTriplePlanner
             $context,
             $requireCommonDifficulty,
             $difficulty,
+            $strictDifficulty,
             $counters
         ) as $record) {
             yield [
@@ -206,7 +246,10 @@ final class SystemTriplePlanner
      *     pair_compatible: array<int, array<int, bool>>,
      *     neighbors: array<int, array<int, int>>,
      *     difficulty_masks: array<int, int>,
-     *     damage_by_team_index: array<int, array<int, int>>
+     *     exact_damage_by_team_index: array<int, array<int, int>>,
+     *     range_damage_by_team_index: array<int, array<int, int>>,
+     *     legacy_damage_by_team_index: array<int, array<int, int>>,
+     *     range_difficulty_masks: array<int, int>
      * }
      */
     private function buildEnumerationContext(array $teams): array
@@ -215,11 +258,42 @@ final class SystemTriplePlanner
         $pairCompatible = [];
         $neighbors = array_fill(0, $count, []);
         $difficultyMasks = [];
-        $damageByTeamIndex = [];
+        $rangeDifficultyMasks = [];
+        $exactDamageByTeamIndex = [];
+        $rangeDamageByTeamIndex = [];
+        $legacyDamageByTeamIndex = [];
 
         foreach ($teams as $index => $team) {
             $difficultyMasks[$index] = $this->difficultyMask($team);
-            $damageByTeamIndex[$index] = $this->teamDamage->byDifficulty($team);
+            $rangeMask = 0;
+            $exactDamage = [0 => 0];
+            $rangeDamage = [0 => 0];
+
+            foreach (array_keys(self::DIFFICULTIES) as $difficulty) {
+                $exact = $this->teamDamage->maxDamageForExactDifficulty(
+                    $team,
+                    $difficulty
+                );
+                $range = $this->teamDamage->maxDamageForDifficultyRange(
+                    $team,
+                    $difficulty
+                );
+                $exactDamage[$difficulty] = $exact ?? 0;
+                $rangeDamage[$difficulty] = $range ?? 0;
+
+                if ($range !== null) {
+                    $rangeMask |= 1 << ($difficulty - 1);
+                }
+            }
+
+            $exactDamage[0] = max($exactDamage);
+            $rangeDamage[0] = $this->teamDamage
+                ->maxDamageForDifficultyRange($team, 0) ?? 0;
+            $exactDamageByTeamIndex[$index] = $exactDamage;
+            $rangeDamageByTeamIndex[$index] = $rangeDamage;
+            $legacyDamageByTeamIndex[$index] = $this->teamDamage
+                ->byDifficulty($team);
+            $rangeDifficultyMasks[$index] = $rangeMask;
         }
 
         for ($left = 0; $left < $count - 1; $left++) {
@@ -237,7 +311,10 @@ final class SystemTriplePlanner
             'pair_compatible' => $pairCompatible,
             'neighbors' => $neighbors,
             'difficulty_masks' => $difficultyMasks,
-            'damage_by_team_index' => $damageByTeamIndex,
+            'range_difficulty_masks' => $rangeDifficultyMasks,
+            'exact_damage_by_team_index' => $exactDamageByTeamIndex,
+            'range_damage_by_team_index' => $rangeDamageByTeamIndex,
+            'legacy_damage_by_team_index' => $legacyDamageByTeamIndex,
         ];
     }
 
@@ -247,7 +324,10 @@ final class SystemTriplePlanner
      *     pair_compatible: array<int, array<int, bool>>,
      *     neighbors: array<int, array<int, int>>,
      *     difficulty_masks: array<int, int>,
-     *     damage_by_team_index: array<int, array<int, int>>
+     *     exact_damage_by_team_index: array<int, array<int, int>>,
+     *     range_damage_by_team_index: array<int, array<int, int>>,
+     *     legacy_damage_by_team_index: array<int, array<int, int>>,
+     *     range_difficulty_masks: array<int, int>
      * }  $context
      * @param  array{triangles: int, group_rejected: int, no_common_difficulty: int}  $counters
      * @return \Generator<int, array<string, mixed>>
@@ -257,6 +337,7 @@ final class SystemTriplePlanner
         array $context,
         bool $requireCommonDifficulty,
         ?int $scoreDifficulty,
+        ?bool $strictDifficulty,
         array &$counters
     ): \Generator {
         $count = count($teams);
@@ -280,11 +361,15 @@ final class SystemTriplePlanner
                         continue;
                     }
 
-                    $difficultyMask = $context['difficulty_masks'][$first]
+                    $exactDifficultyMask = $context['difficulty_masks'][$first]
                         & $context['difficulty_masks'][$second]
                         & $context['difficulty_masks'][$third];
+                    $rangeDifficultyMask =
+                        $context['range_difficulty_masks'][$first]
+                        & $context['range_difficulty_masks'][$second]
+                        & $context['range_difficulty_masks'][$third];
 
-                    if ($difficultyMask === 0 && $requireCommonDifficulty) {
+                    if ($exactDifficultyMask === 0 && $requireCommonDifficulty) {
                         $counters['no_common_difficulty']++;
 
                         continue;
@@ -317,6 +402,9 @@ final class SystemTriplePlanner
                     $scores = $scoreDifficulty === null
                         ? array_fill(0, 6, 0)
                         : null;
+                    $rangeScores = $scoreDifficulty === null
+                        ? array_fill(0, 6, 0)
+                        : null;
                     $scoreTenths = $scoreDifficulty === null
                         ? null
                         : 0;
@@ -326,15 +414,31 @@ final class SystemTriplePlanner
                         $boss = (int) $team['boss'];
                         $bossMask += 1 << (($boss - 1) * self::BOSS_BITS);
                         $multiplier = self::MULTIPLIER_TENTHS[$boss] ?? 0;
-                        $teamDamage = $context['damage_by_team_index'][$indexById[$teamId]] ?? [];
+                        $exactTeamDamage = $context[
+                            'exact_damage_by_team_index'
+                        ][$indexById[$teamId]] ?? [];
+                        $rangeTeamDamage = $context[
+                            'range_damage_by_team_index'
+                        ][$indexById[$teamId]] ?? [];
+                        $legacyTeamDamage = $context[
+                            'legacy_damage_by_team_index'
+                        ][$indexById[$teamId]] ?? [];
 
                         if ($scoreDifficulty === null) {
                             foreach ($scores as $difficulty => $_) {
                                 $scores[$difficulty] += (int) (
-                                    $teamDamage[$difficulty] ?? 0
+                                    $exactTeamDamage[$difficulty] ?? 0
+                                ) * $multiplier;
+                                $rangeScores[$difficulty] += (int) (
+                                    $rangeTeamDamage[$difficulty] ?? 0
                                 ) * $multiplier;
                             }
                         } else {
+                            $teamDamage = match ($strictDifficulty) {
+                                true => $exactTeamDamage,
+                                false => $rangeTeamDamage,
+                                null => $legacyTeamDamage,
+                            };
                             $scoreTenths += (int) (
                                 $teamDamage[$scoreDifficulty] ?? 0
                             ) * $multiplier;
@@ -353,11 +457,13 @@ final class SystemTriplePlanner
                         'team_ids' => $teamIds,
                         'canonical_ids' => $canonicalIds,
                         'scores' => $scores,
+                        'range_scores' => $rangeScores,
                         'score_tenths' => $scoreTenths,
                         'boss_mask' => $bossMask,
                         'physical_count' => $physicalCount,
                         'magic_count' => $magicCount,
-                        'difficulty_mask' => $difficultyMask,
+                        'exact_difficulty_mask' => $exactDifficultyMask,
+                        'range_difficulty_mask' => $rangeDifficultyMask,
                     ];
                 }
             }
@@ -646,6 +752,7 @@ final class SystemTriplePlanner
      * @param  array{
      *     combinations: array<int, array<string, mixed>>,
      *     groups: array<int|string, array<int, int>>,
+     *     range_groups: array<int, array<int, int>>,
      *     stats: array<string, int>
      * }  $built
      * @return array<string, mixed>
@@ -656,11 +763,16 @@ final class SystemTriplePlanner
         string $signature
     ): array {
         $groups = [];
+        $rangeGroups = [];
 
         foreach (array_keys(self::DIFFICULTIES) as $difficulty) {
             $groups[$difficulty] = array_values(array_map(
                 'intval',
                 $built['groups'][$difficulty] ?? []
+            ));
+            $rangeGroups[$difficulty] = array_values(array_map(
+                'intval',
+                $built['range_groups'][$difficulty] ?? []
             ));
         }
 
@@ -671,6 +783,7 @@ final class SystemTriplePlanner
             'labels' => self::DIFFICULTIES,
             'combinations' => $this->encode($built['combinations']),
             'groups' => $groups,
+            'range_groups' => $rangeGroups,
             'stats' => $built['stats'],
         ];
     }
@@ -679,6 +792,7 @@ final class SystemTriplePlanner
      * @return array{
      *     combinations: array<int, array<string, mixed>>,
      *     groups: array<int, array<int, int>>,
+     *     range_groups: array<int, array<int, int>>,
      *     stats: array<string, int>
      * }|null
      */
@@ -693,20 +807,27 @@ final class SystemTriplePlanner
             || (string) ($payload['year_month'] ?? '') !== $yearMonth
             || (string) ($payload['signature'] ?? '') !== $signature
             || ! is_array($payload['groups'] ?? null)
+            || ! is_array($payload['range_groups'] ?? null)
         ) {
             return null;
         }
 
         $groups = [];
+        $rangeGroups = [];
 
         foreach (array_keys(self::DIFFICULTIES) as $difficulty) {
             $indexes = $payload['groups'][$difficulty] ?? null;
+            $rangeIndexes = $payload['range_groups'][$difficulty] ?? null;
 
-            if (! is_array($indexes)) {
+            if (! is_array($indexes) || ! is_array($rangeIndexes)) {
                 return null;
             }
 
             $groups[$difficulty] = array_values(array_map('intval', $indexes));
+            $rangeGroups[$difficulty] = array_values(array_map(
+                'intval',
+                $rangeIndexes
+            ));
         }
 
         $combinations = $this->decode($payload['combinations'] ?? null);
@@ -715,10 +836,12 @@ final class SystemTriplePlanner
             return null;
         }
 
-        foreach ($groups as $indexes) {
-            foreach ($indexes as $index) {
-                if (! isset($combinations[$index])) {
-                    return null;
+        foreach ([$groups, $rangeGroups] as $groupSet) {
+            foreach ($groupSet as $indexes) {
+                foreach ($indexes as $index) {
+                    if (! isset($combinations[$index])) {
+                        return null;
+                    }
                 }
             }
         }
@@ -732,6 +855,7 @@ final class SystemTriplePlanner
         return [
             'combinations' => $combinations,
             'groups' => $groups,
+            'range_groups' => $rangeGroups,
             'stats' => array_map('intval', $stats),
         ];
     }
@@ -785,10 +909,7 @@ final class SystemTriplePlanner
         foreach (($team['links'] ?? []) as $link) {
             $difficulty = (int) ($link['difficulty'] ?? 0);
 
-            if (
-                (int) ($link['status'] ?? 1) === 1
-                && isset(self::DIFFICULTIES[$difficulty])
-            ) {
+            if (isset(self::DIFFICULTIES[$difficulty])) {
                 $mask |= 1 << ($difficulty - 1);
             }
         }

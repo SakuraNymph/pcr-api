@@ -76,6 +76,25 @@ class UserTripleApiTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_strict_difficulty_validation_accepts_only_boolean_values(): void
+    {
+        Sanctum::actingAs($this->user);
+
+        foreach ([true, false, 1, 0, '1', '0'] as $value) {
+            $this->postJson(self::URL, [
+                'strictDifficulty' => $value,
+            ])->assertOk();
+        }
+
+        foreach ([null, 'true', 'yes', 2, []] as $value) {
+            $this->postJson(self::URL, [
+                'strictDifficulty' => $value,
+            ])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('strictDifficulty');
+        }
+    }
+
     public function test_guest_and_registered_users_can_access_but_admin_and_unauthenticated_cannot(): void
     {
         $registeredTeams = [
@@ -567,8 +586,24 @@ class UserTripleApiTest extends TestCase
             [$copied->id, $second->id, $third->id],
             array_column($combination, 'id')
         );
+        $this->assertSame(
+            1,
+            collect($combination)->firstWhere('id', $copied->id)['damage']
+        );
 
-        $this->postJson(self::URL, ['difficulty' => 2])
+        $strict = $this->postJson(self::URL, [
+            'difficulty' => 1,
+            'strictDifficulty' => true,
+        ])->assertOk()->assertJsonCount(1, 'data')->json('data.0');
+        $this->assertSame(
+            1,
+            collect($strict)->firstWhere('id', $copied->id)['damage']
+        );
+
+        $this->postJson(self::URL, [
+            'difficulty' => 2,
+            'strictDifficulty' => true,
+        ])
             ->assertOk()
             ->assertJsonCount(0, 'data');
     }

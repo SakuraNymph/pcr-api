@@ -20,6 +20,7 @@ class SystemSixHitPreviousMonthRequest extends FormRequest
             'highBosses' => ['nullable', 'array', 'max:3'],
             'highBosses.*' => ['integer', 'between:1,5'],
             'difficulty' => ['nullable', 'integer', 'between:0,5'],
+            'strictDifficulty' => ['sometimes', 'boolean'],
             'stage' => ['nullable', 'integer', 'in:0,2,3'],
             'atkType' => ['nullable', 'integer', 'between:0,4'],
             'lockedIds' => ['nullable', 'array', 'max:4'],

@@ -130,7 +130,7 @@ class SystemSixHitApiTest extends TestCase
         );
     }
 
-    public function test_high_stage_score_uses_link_damage_of_requested_difficulty(): void
+    public function test_high_stage_score_uses_range_or_exact_link_damage(): void
     {
         $createdAt = Carbon::parse('2026-11-10 12:00:00');
 
@@ -155,7 +155,7 @@ class SystemSixHitApiTest extends TestCase
             [13 => 1, 14 => 1, 15 => 1],
             [16 => 1, 17 => 1, 18 => 1],
         ] as $roles) {
-            // 作业级 damage 被抬到 900，但 AUTO 链接只有 200。
+            // 作业级 damage 为 900，链接伤害按模式和难度独立计算。
             $team = $this->createTeam(
                 1,
                 900,
@@ -164,8 +164,9 @@ class SystemSixHitApiTest extends TestCase
                 stage: 4,
                 createdAt: $createdAt
             );
-            $this->createLink($team, 1, 1, 200);
-            $this->createLink($team, 3, 1, 900);
+            $this->createLink($team, 1, 1, 1000);
+            $this->createLink($team, 3, 1, 800);
+            $this->createLink($team, 5, 1, 2000);
         }
 
         $pool = UserRolePool::create([
@@ -182,16 +183,31 @@ class SystemSixHitApiTest extends TestCase
             'difficulty' => 1,
         ])->assertOk()->json('data.0');
 
-        // 低阶段 3×100×4.5 + 高阶段 3×200×4.5 = 1350 + 2700 = 4050。
-        $this->assertSame(4050, $auto['score']);
+        // 低阶段 3×100×4.5 + 高阶段 3×1000×4.5 = 1350 + 13500。
+        $this->assertSame(14850, $auto['score']);
         $this->assertSame(
-            200,
+            1000,
             $auto['pairs'][0]['high']['damage']
         );
         $this->assertSame(
             900,
             $auto['pairs'][0]['high']['team_damage']
         );
+
+        $range = $this->postJson(self::CURRENT_URL, [
+            'accountId' => $pool->id,
+            'difficulty' => 3,
+        ])->assertOk()->json('data.0');
+        $strict = $this->postJson(self::CURRENT_URL, [
+            'accountId' => $pool->id,
+            'difficulty' => 3,
+            'strictDifficulty' => true,
+        ])->assertOk()->json('data.0');
+
+        $this->assertSame(1000, $range['pairs'][0]['high']['damage']);
+        $this->assertSame(14850, $range['score']);
+        $this->assertSame(800, $strict['pairs'][0]['high']['damage']);
+        $this->assertSame(12150, $strict['score']);
     }
 
     public function test_current_endpoint_enforces_registered_user_and_account_ownership(): void
@@ -262,11 +278,18 @@ class SystemSixHitApiTest extends TestCase
             'accountId' => $pool->id,
             'difficulty' => 6,
         ])->assertStatus(422)->assertJsonValidationErrors('difficulty');
+        $this->postJson(self::CURRENT_URL, [
+            'accountId' => $pool->id,
+            'strictDifficulty' => 'yes',
+        ])->assertStatus(422)->assertJsonValidationErrors('strictDifficulty');
 
         Sanctum::actingAs($this->guest);
         $this->postJson(self::PREVIOUS_URL, [
             'difficulty' => -1,
         ])->assertStatus(422)->assertJsonValidationErrors('difficulty');
+        $this->postJson(self::PREVIOUS_URL, [
+            'strictDifficulty' => 2,
+        ])->assertStatus(422)->assertJsonValidationErrors('strictDifficulty');
     }
 
     public function test_previous_month_difficulty_filters_only_high_stage_and_ignores_mode(): void
@@ -429,10 +452,16 @@ class SystemSixHitApiTest extends TestCase
 
         Sanctum::actingAs($this->guest);
 
-        $this->postJson(self::PREVIOUS_URL, ['difficulty' => 1])
+        $this->postJson(self::PREVIOUS_URL, [
+            'difficulty' => 1,
+            'strictDifficulty' => true,
+        ])
             ->assertOk()
             ->assertJsonCount(0, 'data');
-        $this->postJson(self::PREVIOUS_URL, ['difficulty' => 2])
+        $this->postJson(self::PREVIOUS_URL, [
+            'difficulty' => 2,
+            'strictDifficulty' => true,
+        ])
             ->assertOk()
             ->assertJsonCount(0, 'data');
     }
@@ -624,11 +653,13 @@ class SystemSixHitApiTest extends TestCase
             9,
             $rolePoolHash,
             $filterHash,
+            false,
         ];
         $key = $method->invokeArgs($service, $arguments);
         $expected = hash('sha256', json_encode([
             'year_month' => '202611',
             'difficulty' => 3,
+            'strict_difficulty' => false,
             'source_signature' => $sourceSignature,
             'endpoint' => 1,
             'uid' => 7,
@@ -641,12 +672,13 @@ class SystemSixHitApiTest extends TestCase
         $this->assertSame($expected, $key);
 
         $variants = [
-            ['202612', 3, $sourceSignature, 1, 7, 9, $rolePoolHash, $filterHash],
-            ['202611', 4, $sourceSignature, 1, 7, 9, $rolePoolHash, $filterHash],
-            ['202611', 3, str_repeat('b', 64), 1, 7, 9, $rolePoolHash, $filterHash],
-            ['202611', 3, $sourceSignature, 2, null, null, null, $filterHash],
-            ['202611', 3, $sourceSignature, 1, 8, 9, $rolePoolHash, $filterHash],
-            ['202611', 3, $sourceSignature, 1, 7, 10, $rolePoolHash, $filterHash],
+            ['202612', 3, $sourceSignature, 1, 7, 9, $rolePoolHash, $filterHash, false],
+            ['202611', 4, $sourceSignature, 1, 7, 9, $rolePoolHash, $filterHash, false],
+            ['202611', 3, str_repeat('b', 64), 1, 7, 9, $rolePoolHash, $filterHash, false],
+            ['202611', 3, $sourceSignature, 2, null, null, null, $filterHash, false],
+            ['202611', 3, $sourceSignature, 1, 8, 9, $rolePoolHash, $filterHash, false],
+            ['202611', 3, $sourceSignature, 1, 7, 10, $rolePoolHash, $filterHash, false],
+            ['202611', 3, $sourceSignature, 1, 7, 9, $rolePoolHash, $filterHash, true],
             [
                 '202611',
                 3,
@@ -656,6 +688,7 @@ class SystemSixHitApiTest extends TestCase
                 9,
                 hash('sha256', 'roles:other'),
                 $filterHash,
+                false,
             ],
             [
                 '202611',
@@ -666,6 +699,7 @@ class SystemSixHitApiTest extends TestCase
                 9,
                 $rolePoolHash,
                 hash('sha256', 'filters:other'),
+                false,
             ],
         ];
 
@@ -676,6 +710,7 @@ class SystemSixHitApiTest extends TestCase
         $differentVersionKey = hash('sha256', json_encode([
             'year_month' => '202611',
             'difficulty' => 3,
+            'strict_difficulty' => false,
             'source_signature' => $sourceSignature,
             'endpoint' => 1,
             'uid' => 7,
@@ -1600,6 +1635,10 @@ class SystemSixHitApiTest extends TestCase
                 stage: 4,
                 createdAt: $createdAt
             );
+        }
+
+        foreach ($teams as $team) {
+            $this->createLink($team, 1, 1, $damage);
         }
 
         return $teams;

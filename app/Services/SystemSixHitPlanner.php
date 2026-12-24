@@ -65,7 +65,8 @@ final class SystemSixHitPlanner
         array $highLockedIds,
         array $hiddenIds,
         int $endpoint,
-        int $difficulty = 0
+        int $difficulty = 0,
+        bool $strictDifficulty = false
     ): array {
         $snapshots = ($lowState['snapshots'] ?? [])
             + ($highState['snapshots'] ?? []);
@@ -111,7 +112,8 @@ final class SystemSixHitPlanner
             self::MAX_CANDIDATE_LIMIT,
             $highLockedIds,
             $hiddenIds,
-            $difficulty
+            $difficulty,
+            $strictDifficulty && $difficulty > 0
         );
 
         return $this->searchTopPackages(
@@ -145,7 +147,8 @@ final class SystemSixHitPlanner
         int $limit,
         array $lockedIds = [],
         array $hiddenIds = [],
-        int $scoreDifficulty = 0
+        int $scoreDifficulty = 0,
+        ?bool $strictDifficulty = null
     ): array {
         $selectedBosses = $this->hitFilters->normalizeBosses($selectedBosses);
         $lockedLookup = array_fill_keys(array_map('intval', $lockedIds), true);
@@ -156,7 +159,8 @@ final class SystemSixHitPlanner
         foreach ($this->systemTriplePlanner->enumerate(
             array_values($stateSnapshots),
             $scoreDifficulty,
-            false
+            false,
+            $strictDifficulty
         ) as $record) {
             $teamIds = $record['team_ids'];
             $stageCounts = [2 => 0, 3 => 0, 4 => 0];

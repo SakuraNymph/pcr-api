@@ -153,6 +153,71 @@ class SystemTripleApiTest extends TestCase
             ->assertJsonValidationErrors('difficulty');
     }
 
+    public function test_strict_difficulty_validation_accepts_boolean_values(): void
+    {
+        Sanctum::actingAs($this->user);
+        $poolId = $this->createRolePool($this->user->id, range(1, 9));
+
+        foreach ([true, false, 1, 0, '1', '0'] as $value) {
+            $this->postJson(self::URL, [
+                'accountId' => $poolId,
+                'strictDifficulty' => $value,
+            ])->assertOk();
+        }
+
+        foreach ([null, 'true', 'yes', 2, []] as $value) {
+            $this->postJson(self::URL, [
+                'accountId' => $poolId,
+                'strictDifficulty' => $value,
+            ])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('strictDifficulty');
+        }
+    }
+
+    public function test_range_and_strict_difficulty_use_their_own_team_link_damage(): void
+    {
+        $teams = [
+            $this->createTeam(1, 9999, 1, [1 => 1, 2 => 1, 3 => 1]),
+            $this->createTeam(2, 9999, 1, [4 => 1, 5 => 1, 6 => 1]),
+            $this->createTeam(3, 9999, 1, [7 => 1, 8 => 1, 9 => 1]),
+        ];
+
+        foreach ($teams as $team) {
+            $this->createLink($team, 1, 1, 1800);
+            $this->createLink($team, 3, 1, 1600);
+            $this->createLink($team, 5, 1, 2200);
+        }
+
+        $poolId = $this->createRolePool($this->user->id, range(1, 9));
+        Sanctum::actingAs($this->user);
+
+        $range = $this->postJson(self::URL, [
+            'accountId' => $poolId,
+            'difficulty' => 3,
+        ])->assertOk()->json('data.0');
+        $strict = $this->postJson(self::URL, [
+            'accountId' => $poolId,
+            'difficulty' => 3,
+            'strictDifficulty' => true,
+        ])->assertOk()->json('data.0');
+
+        foreach ($teams as $team) {
+            $this->assertSame(
+                1800,
+                $this->findTeamById($range, $team->id)['damage']
+            );
+            $this->assertSame(
+                1600,
+                $this->findTeamById($strict, $team->id)['damage']
+            );
+            $this->assertSame(
+                9999,
+                $this->findTeamById($strict, $team->id)['team_damage']
+            );
+        }
+    }
+
     public function test_account_role_pool_marks_missing_role_as_borrowed(): void
     {
         $first = $this->createTeam(1, 100, 1, [1 => 1, 2 => 1, 3 => 1]);
@@ -417,6 +482,7 @@ class SystemTripleApiTest extends TestCase
         $simple = $this->postJson(self::URL, [
             'accountId' => $poolId,
             'difficulty' => 2,
+            'strictDifficulty' => true,
         ])->assertOk()->assertJsonCount(1, 'data')->json('data.0');
 
         $this->assertSame(
@@ -984,7 +1050,10 @@ class SystemTripleApiTest extends TestCase
         )->assertOk()->assertJsonCount(1, 'data')->json('data.0');
         $simple = $this->postJson(
             self::PREVIOUS_MONTH_URL,
-            ['difficulty' => 2]
+            [
+                'difficulty' => 2,
+                'strictDifficulty' => true,
+            ]
         )->assertOk()->assertJsonCount(1, 'data')->json('data.0');
 
         $this->assertSame(
@@ -1229,6 +1298,7 @@ class SystemTripleApiTest extends TestCase
         $this->postJson(self::URL, [
             'accountId' => $poolId,
             'difficulty' => 2,
+            'strictDifficulty' => true,
         ])
             ->assertOk()
             ->assertJsonCount(0, 'data');
@@ -1675,7 +1745,7 @@ class SystemTripleApiTest extends TestCase
         $this->assertDatabaseCount('system_triple_caches', 1);
     }
 
-    public function test_all_three_teams_must_contain_the_selected_difficulty(): void
+    public function test_strict_difficulty_requires_all_three_teams_to_contain_exact_difficulty(): void
     {
         $poolId = $this->createRolePool($this->user->id, range(1, 12));
         $autoTeams = [
@@ -1714,6 +1784,7 @@ class SystemTripleApiTest extends TestCase
         $this->postJson(self::URL, [
             'accountId' => $poolId,
             'difficulty' => 2,
+            'strictDifficulty' => true,
         ])
             ->assertOk()
             ->assertJsonCount(0, 'data');
@@ -1777,6 +1848,7 @@ class SystemTripleApiTest extends TestCase
         $switchSet = $this->postJson(self::URL, [
             'accountId' => $poolId,
             'difficulty' => 3,
+            'strictDifficulty' => true,
         ])->assertOk()->json('data');
         $switchFirst = array_column($switchSet[0], 'id');
         sort($switchFirst);
@@ -1835,6 +1907,7 @@ class SystemTripleApiTest extends TestCase
             $data = $this->postJson(self::URL, [
                 'accountId' => $poolId,
                 'difficulty' => $difficulty,
+                'strictDifficulty' => true,
             ])->assertOk()->assertJsonCount(1, 'data')->json('data.0');
 
             $this->assertSame(
@@ -1955,6 +2028,7 @@ class SystemTripleApiTest extends TestCase
             $this->postJson(self::URL, [
                 'accountId' => $poolId,
                 'difficulty' => $difficulty,
+                'strictDifficulty' => true,
             ])
                 ->assertOk()
                 ->assertJsonCount(1, 'data');

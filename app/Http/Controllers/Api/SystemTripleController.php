@@ -47,6 +47,7 @@ class SystemTripleController extends Controller
             $lockedIds,
             $hiddenIds,
             $accountId,
+            $strictDifficulty,
         ] = $this->validatedFilters($request, $previousMonth);
 
         if ($previousMonth) {
@@ -56,7 +57,8 @@ class SystemTripleController extends Controller
                 $atkType,
                 $lockedIds,
                 $hiddenIds,
-                true
+                true,
+                $strictDifficulty
             );
         } else {
             $data = $this->systemTripleService->getAccountGroups(
@@ -66,7 +68,8 @@ class SystemTripleController extends Controller
                 $bossMap,
                 $atkType,
                 $lockedIds,
-                $hiddenIds
+                $hiddenIds,
+                $strictDifficulty
             );
         }
 
@@ -74,7 +77,7 @@ class SystemTripleController extends Controller
     }
 
     /**
-     * @return array{0: int, 1: array<int, int>, 2: int, 3: array<int, int>, 4: array<int, int>, 5: int|null}
+     * @return array{0: int, 1: array<int, int>, 2: int, 3: array<int, int>, 4: array<int, int>, 5: int|null, 6: bool}
      */
     private function validatedFilters(Request $request, bool $previousMonth): array
     {
@@ -83,6 +86,7 @@ class SystemTripleController extends Controller
             'row2' => ['nullable', 'integer'],
             'row3' => ['nullable', 'integer'],
             'difficulty' => ['nullable', 'integer', 'between:0,5'],
+            'strictDifficulty' => ['sometimes', 'boolean'],
             'atk' => ['nullable', 'integer', 'between:0,4'],
             'lockedIds' => ['nullable', 'array'],
             'lockedIds.*' => ['integer'],
@@ -137,6 +141,7 @@ class SystemTripleController extends Controller
             $lockedIds,
             $hiddenIds,
             $accountId,
+            (bool) ($validated['strictDifficulty'] ?? false),
         ];
     }
 }

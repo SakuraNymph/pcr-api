@@ -34,7 +34,8 @@ class SystemSixHitController extends Controller
             (int) ($request->validated('stage') ?? 0),
             (int) ($request->validated('atkType') ?? 0),
             array_map('intval', $request->validated('lockedIds') ?? []),
-            array_map('intval', $request->validated('hiddenIds') ?? [])
+            array_map('intval', $request->validated('hiddenIds') ?? []),
+            (bool) ($request->validated('strictDifficulty') ?? false)
         );
 
         return $this->success($data, '获取系统六刀组合成功');
@@ -50,7 +51,8 @@ class SystemSixHitController extends Controller
             (int) ($request->validated('stage') ?? 0),
             (int) ($request->validated('atkType') ?? 0),
             array_map('intval', $request->validated('lockedIds') ?? []),
-            array_map('intval', $request->validated('hiddenIds') ?? [])
+            array_map('intval', $request->validated('hiddenIds') ?? []),
+            (bool) ($request->validated('strictDifficulty') ?? false)
         );
 
         return $this->success($data, '获取上月系统六刀组合成功');

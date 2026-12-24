@@ -49,7 +49,8 @@ class SystemTripleService
         int $atkType = 0,
         array $lockedIds = [],
         array $hiddenIds = [],
-        bool $previousMonth = false
+        bool $previousMonth = false,
+        bool $strictDifficulty = false
     ): array {
         return $this->getPublicGroups(
             $this->teamContext->monthRange($previousMonth)[2],
@@ -57,7 +58,8 @@ class SystemTripleService
             $bossMap,
             $atkType,
             $lockedIds,
-            $hiddenIds
+            $hiddenIds,
+            $strictDifficulty
         );
     }
 
@@ -76,7 +78,8 @@ class SystemTripleService
         array $bossMap = [],
         int $atkType = 0,
         array $lockedIds = [],
-        array $hiddenIds = []
+        array $hiddenIds = [],
+        bool $strictDifficulty = false
     ): array {
         $pool = UserRolePool::query()
             ->where('uid', $uid)
@@ -102,7 +105,9 @@ class SystemTripleService
         $normalizedHiddenIds = $this->normalizeTeamIds($hiddenIds);
         $results = $this->planner->matchAccount(
             $combinations,
-            $context['groups'],
+            $strictDifficulty
+                ? $context['groups']
+                : $context['range_groups'],
             $difficulty,
             $snapshots,
             $accountRoles,
@@ -116,7 +121,8 @@ class SystemTripleService
             $results,
             $snapshots,
             $accountRoles,
-            $difficulty
+            $difficulty,
+            $strictDifficulty
         );
     }
 
@@ -132,7 +138,8 @@ class SystemTripleService
         array $bossMap,
         int $atkType,
         array $lockedIds,
-        array $hiddenIds
+        array $hiddenIds,
+        bool $strictDifficulty
     ): array {
         $difficulty = $this->normalizeDifficulty($difficulty);
         $context = $this->loadPublicContext($yearMonth);
@@ -140,7 +147,9 @@ class SystemTripleService
         $snapshots = $context['snapshots'];
         $teamIdsList = $this->planner->filterPublic(
             $combinations,
-            $context['groups'],
+            $strictDifficulty
+                ? $context['groups']
+                : $context['range_groups'],
             $difficulty,
             $bossMap,
             $atkType,
@@ -155,7 +164,8 @@ class SystemTripleService
                 false,
                 null,
                 null,
-                $difficulty
+                $difficulty,
+                $strictDifficulty
             ),
             $teamIdsList
         );
@@ -238,7 +248,8 @@ class SystemTripleService
         array $bossMap = [],
         int $atkType = 0,
         array $lockedIds = [],
-        array $hiddenIds = []
+        array $hiddenIds = [],
+        bool $strictDifficulty = false
     ): array {
         [$startOfMonth, $startOfNextMonth] = $this->teamContext->monthRange(
             false
@@ -272,19 +283,21 @@ class SystemTripleService
             })
             ->all();
 
-        if ($difficulty > 0) {
-            $snapshots = array_filter(
-                $snapshots,
-                fn (array $snapshot): bool => $this->teamContext->snapshotHasDifficulty(
+        $snapshots = array_filter(
+            $snapshots,
+            fn (array $snapshot): bool => $this->teamContext
+                ->snapshotHasAllowedDifficulty(
                     $snapshot,
-                    $difficulty
+                    $difficulty,
+                    $strictDifficulty && $difficulty > 0
                 )
-            );
-        }
+        );
 
         $combinations = $this->makeCombinations(
             array_values($snapshots),
-            true
+            true,
+            $difficulty,
+            $strictDifficulty && $difficulty > 0
         );
         $filtered = $this->filterCombinations(
             $combinations,
@@ -299,7 +312,11 @@ class SystemTripleService
             fn (array $teamIds): array => $this->presentCombination(
                 $teamIds,
                 $snapshots,
-                true
+                true,
+                null,
+                null,
+                $difficulty,
+                $strictDifficulty && $difficulty > 0
             ),
             $filtered
         );
@@ -374,7 +391,10 @@ class SystemTripleService
                 }
 
                 $snapshots = $this->teamContext->buildFormalSnapshots($rows);
-                $built = $this->planner->build(array_values($snapshots));
+                $built = $this->planner->build(
+                    array_values($snapshots),
+                    false
+                );
 
                 return $this->formalContext(
                     $yearMonth,
@@ -408,7 +428,10 @@ class SystemTripleService
 
             $snapshots = $source
                 ?? $this->teamContext->buildFormalSnapshots($rows);
-            $built = $this->planner->build(array_values($snapshots));
+            $built = $this->planner->build(
+                array_values($snapshots),
+                false
+            );
             $makePayload = $this->planner->buildFormalPayload(
                 $built,
                 $yearMonth,
@@ -476,6 +499,7 @@ class SystemTripleService
             'snapshots' => $snapshots,
             'combinations' => $built['combinations'],
             'groups' => $built['groups'],
+            'range_groups' => $built['range_groups'],
             'stats' => $built['stats'],
             'signature' => $signature,
         ];
@@ -570,7 +594,8 @@ class SystemTripleService
         array $results,
         array $snapshots,
         array $accountRoles,
-        int $difficulty = 0
+        int $difficulty = 0,
+        bool $strictDifficulty = false
     ): array {
         $presented = [];
 
@@ -598,7 +623,8 @@ class SystemTripleService
                 false,
                 $borrows,
                 $accountRoles,
-                $difficulty
+                $difficulty,
+                $strictDifficulty
             );
         }
 
@@ -642,7 +668,8 @@ class SystemTripleService
     private function makeCombinations(
         array $teams,
         bool $strictBorrowRules = false,
-        ?int $difficulty = null
+        ?int $difficulty = null,
+        bool $strictDifficulty = false
     ): array {
         $count = count($teams);
         $pairCompatible = [];
@@ -714,13 +741,22 @@ class SystemTripleService
 
                     foreach ($teamIds as $teamId) {
                         $boss = (int) $groupById[$teamId]['boss'];
+                        $snapshot = $groupById[$teamId];
                         $damage = $difficulty === null
-                            ? (int) $groupById[$teamId]['damage']
-                            : (int) (
-                                $this->teamDamage->byDifficulty(
-                                    $groupById[$teamId]
-                                )[$difficulty] ?? 0
-                            );
+                            ? (int) $snapshot['damage']
+                            : (
+                                $strictDifficulty
+                                    ? $this->teamDamage
+                                        ->maxDamageForExactDifficulty(
+                                            $snapshot,
+                                            $difficulty
+                                        )
+                                    : $this->teamDamage
+                                        ->maxDamageForDifficultyRange(
+                                            $snapshot,
+                                            $difficulty
+                                        )
+                            ) ?? 0;
                         $score += $damage
                             * (self::MULTIPLIER_RATES[$boss] ?? 0);
                     }
@@ -919,7 +955,8 @@ class SystemTripleService
         bool $strictBorrowRules = false,
         ?array $borrows = null,
         ?array $accountRoles = null,
-        ?int $difficulty = null
+        ?int $difficulty = null,
+        bool $strictDifficulty = false
     ): array {
         $borrows ??= $strictBorrowRules
             ? $this->assignStrictBorrow($teamIds, $snapshots)
@@ -929,7 +966,8 @@ class SystemTripleService
             $snapshots,
             $borrows,
             $accountRoles,
-            $difficulty
+            $difficulty,
+            $strictDifficulty
         );
     }
 

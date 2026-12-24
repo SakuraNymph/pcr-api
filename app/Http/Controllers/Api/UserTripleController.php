@@ -30,6 +30,7 @@ class UserTripleController extends Controller
             $atkType,
             $lockedIds,
             $hiddenIds,
+            $strictDifficulty,
         ] = $this->validatedFilters($request);
 
         $data = $this->systemTripleService->getUserGroups(
@@ -38,7 +39,8 @@ class UserTripleController extends Controller
             $bossMap,
             $atkType,
             $lockedIds,
-            $hiddenIds
+            $hiddenIds,
+            $strictDifficulty
         );
 
         return $this->success($data, '获取用户三刀组合成功');
@@ -50,7 +52,8 @@ class UserTripleController extends Controller
      *     1: array<int, int>,
      *     2: int,
      *     3: array<int, int>,
-     *     4: array<int, int>
+     *     4: array<int, int>,
+     *     5: bool
      * }
      */
     private function validatedFilters(Request $request): array
@@ -60,6 +63,7 @@ class UserTripleController extends Controller
             'row2' => ['nullable', 'integer'],
             'row3' => ['nullable', 'integer'],
             'difficulty' => ['nullable', 'integer', 'between:0,5'],
+            'strictDifficulty' => ['sometimes', 'boolean'],
             'atk' => ['nullable', 'integer', 'between:0,4'],
             'lockedIds' => ['nullable', 'array'],
             'lockedIds.*' => ['integer'],
@@ -91,6 +95,7 @@ class UserTripleController extends Controller
             (int) ($validated['atk'] ?? 0),
             $lockedIds,
             $hiddenIds,
+            (bool) ($validated['strictDifficulty'] ?? false),
         ];
     }
 }

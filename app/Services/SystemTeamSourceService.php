@@ -23,6 +23,8 @@ final class SystemTeamSourceService
 
     private const CACHE_KEY_PREFIX = 'system-source:rows:v1';
 
+    private const CACHE_GENERATION_PREFIX = 'system-source:generation';
+
     private const TRIPLE_SOURCE_CACHE_KEY = 'systemTripleTeams';
 
     private const TRIPLE_MAKE_TEAMS_CACHE_KEY = 'systemTripleTeamsMakeTeams';
@@ -80,7 +82,11 @@ final class SystemTeamSourceService
         }
 
         $stages = self::POOLS[$pool];
-        $cacheKey = $this->cacheKey($yearMonth, $pool);
+        $cacheKey = $this->cacheKey(
+            $yearMonth,
+            $pool,
+            $this->generation($yearMonth)
+        );
         $cached = $this->decode(
             Cache::get($cacheKey),
             $yearMonth,
@@ -151,8 +157,13 @@ final class SystemTeamSourceService
      */
     public function forgetMonth(string $yearMonth): void
     {
-        Cache::forget($this->cacheKey($yearMonth, 'low'));
-        Cache::forget($this->cacheKey($yearMonth, 'high'));
+        $generation = $this->generation($yearMonth);
+        Cache::forget($this->cacheKey($yearMonth, 'low', $generation));
+        Cache::forget($this->cacheKey($yearMonth, 'high', $generation));
+        Cache::forever(
+            $this->generationKey($yearMonth),
+            bin2hex(random_bytes(16))
+        );
         Cache::forget(self::TRIPLE_SOURCE_CACHE_KEY.':'.$yearMonth);
         Cache::forget(
             self::TRIPLE_MAKE_TEAMS_CACHE_KEY.':'.$yearMonth
@@ -181,9 +192,34 @@ final class SystemTeamSourceService
         }
     }
 
-    private function cacheKey(string $yearMonth, string $pool): string
+    private function cacheKey(
+        string $yearMonth,
+        string $pool,
+        string $generation
+    ): string
     {
-        return self::CACHE_KEY_PREFIX.':'.$yearMonth.':'.$pool;
+        if ($generation === 'default') {
+            return self::CACHE_KEY_PREFIX.':'.$yearMonth.':'.$pool;
+        }
+
+        return self::CACHE_KEY_PREFIX
+            .':'.$yearMonth
+            .':'.$generation
+            .':'.$pool;
+    }
+
+    private function generation(string $yearMonth): string
+    {
+        $generation = Cache::get($this->generationKey($yearMonth));
+
+        return is_string($generation) && $generation !== ''
+            ? $generation
+            : 'default';
+    }
+
+    private function generationKey(string $yearMonth): string
+    {
+        return self::CACHE_GENERATION_PREFIX.':'.$yearMonth;
     }
 
     /**

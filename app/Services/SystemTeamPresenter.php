@@ -20,7 +20,8 @@ final class SystemTeamPresenter
         array $snapshots,
         array $borrows,
         ?array $accountRoles = null,
-        ?int $difficulty = null
+        ?int $difficulty = null,
+        bool $strictDifficulty = false
     ): array {
         return array_map(
             fn (int $teamId): array => $this->presentTeam(
@@ -28,7 +29,8 @@ final class SystemTeamPresenter
                 $snapshots,
                 $borrows,
                 $accountRoles,
-                $difficulty
+                $difficulty,
+                $strictDifficulty
             ),
             $teamIds
         );
@@ -45,7 +47,8 @@ final class SystemTeamPresenter
         array $snapshots,
         array $borrows,
         ?array $accountRoles = null,
-        ?int $difficulty = null
+        ?int $difficulty = null,
+        bool $strictDifficulty = false
     ): array {
         $team = $snapshots[$teamId];
         $roles = [];
@@ -91,10 +94,16 @@ final class SystemTeamPresenter
         ];
 
         if ($difficulty !== null) {
-            $damageByDifficulty = $this->teamDamage->byDifficulty($team);
-            $presented['damage'] = (int) (
-                $damageByDifficulty[$difficulty] ?? $presented['damage']
-            );
+            $damage = $strictDifficulty
+                ? $this->teamDamage->maxDamageForExactDifficulty(
+                    $team,
+                    $difficulty
+                )
+                : $this->teamDamage->maxDamageForDifficultyRange(
+                    $team,
+                    $difficulty
+                );
+            $presented['damage'] = $damage ?? 0;
             $presented['team_damage'] = (int) $team['damage'];
         }
 
