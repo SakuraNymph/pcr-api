@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Cache;
 
 class SystemSixHitService
 {
-    private const ALGORITHM_VERSION = 10;
+    private const ALGORITHM_VERSION = 11;
 
     private const RESULT_CACHE_TTL_SECONDS = 3600;
 

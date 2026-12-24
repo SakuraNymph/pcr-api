@@ -87,10 +87,8 @@ final class SystemSixHitPlanner
         $usableTeamIds = $accountRoles === null
             ? null
             : $this->usableTeamIds($accountTeams);
-        $lowCombinations = $this->buildPlannerCombinations($lowState);
-        $highCombinations = $this->buildPlannerCombinations($highState);
-        $lowCandidates = $this->buildTripleCandidates(
-            $lowCombinations,
+        $lowCandidates = $this->buildStreamingTripleCandidates(
+            $lowState['snapshots'],
             self::SIDE_LOW,
             $stage,
             0,
@@ -102,8 +100,8 @@ final class SystemSixHitPlanner
             $hiddenIds,
             0
         );
-        $highCandidates = $this->buildTripleCandidates(
-            $highCombinations,
+        $highCandidates = $this->buildStreamingTripleCandidates(
+            $highState['snapshots'],
             self::SIDE_HIGH,
             0,
             $atkType,
@@ -125,6 +123,268 @@ final class SystemSixHitPlanner
             $accountTeams,
             $endpoint
         );
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $stateSnapshots
+     * @param  array<int, int>  $selectedBosses
+     * @param  array<int, array<string, mixed>>  $snapshots
+     * @param  array<int, bool>|null  $usableTeamIds
+     * @param  array<int, int>  $lockedIds
+     * @param  array<int, int>  $hiddenIds
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildStreamingTripleCandidates(
+        array $stateSnapshots,
+        int $side,
+        int $stage,
+        int $atkType,
+        array $selectedBosses,
+        array $snapshots,
+        ?array $usableTeamIds,
+        int $limit,
+        array $lockedIds = [],
+        array $hiddenIds = [],
+        int $scoreDifficulty = 0
+    ): array {
+        $selectedBosses = $this->hitFilters->normalizeBosses($selectedBosses);
+        $lockedLookup = array_fill_keys(array_map('intval', $lockedIds), true);
+        $hiddenLookup = array_fill_keys(array_map('intval', $hiddenIds), true);
+        $lockedCount = count($lockedLookup);
+        $candidates = [];
+
+        foreach ($this->systemTriplePlanner->enumerate(
+            array_values($stateSnapshots),
+            $scoreDifficulty,
+            false
+        ) as $record) {
+            $teamIds = $record['team_ids'];
+            $stageCounts = [2 => 0, 3 => 0, 4 => 0];
+            $atkPositiveCount = 0;
+            $atkNonpositiveCount = 0;
+
+            foreach ($teamIds as $teamId) {
+                $snapshot = $snapshots[$teamId];
+                $stageCounts[(int) $snapshot['stage']] =
+                    ($stageCounts[(int) $snapshot['stage']] ?? 0) + 1;
+
+                if ((int) $snapshot['atk_value'] >= 0) {
+                    $atkPositiveCount++;
+                }
+
+                if ((int) $snapshot['atk_value'] <= 0) {
+                    $atkNonpositiveCount++;
+                }
+            }
+
+            if ($side === self::SIDE_LOW) {
+                if ($stage === 2 && ($stageCounts[2] ?? 0) !== 3) {
+                    continue;
+                }
+
+                if ($stage === 3 && ($stageCounts[3] ?? 0) !== 3) {
+                    continue;
+                }
+            } elseif (! $this->hitFilters->passesAttackFilter(
+                $atkType,
+                $atkPositiveCount,
+                $atkNonpositiveCount
+            )) {
+                continue;
+            }
+
+            if ($hiddenLookup !== []) {
+                $hasHiddenTeam = false;
+
+                foreach ($teamIds as $teamId) {
+                    if (isset($hiddenLookup[$teamId])) {
+                        $hasHiddenTeam = true;
+                        break;
+                    }
+                }
+
+                if ($hasHiddenTeam) {
+                    continue;
+                }
+            }
+
+            if ($lockedCount > 0) {
+                $lockedMatchCount = 0;
+
+                foreach ($teamIds as $teamId) {
+                    if (isset($lockedLookup[$teamId])) {
+                        $lockedMatchCount++;
+                    }
+                }
+
+                if ($lockedMatchCount < $lockedCount) {
+                    continue;
+                }
+            }
+
+            if ($usableTeamIds !== null) {
+                $hasUnusableTeam = false;
+
+                foreach ($teamIds as $teamId) {
+                    if (! isset($usableTeamIds[$teamId])) {
+                        $hasUnusableTeam = true;
+                        break;
+                    }
+                }
+
+                if ($hasUnusableTeam) {
+                    continue;
+                }
+            }
+
+            $comboBosses = [];
+
+            foreach ($teamIds as $teamId) {
+                $comboBosses[] = (int) $snapshots[$teamId]['boss'];
+            }
+
+            if (! $this->hitFilters->passesBossFilter(
+                $comboBosses,
+                $selectedBosses
+            )) {
+                continue;
+            }
+
+            $this->addTripleCandidate(
+                $candidates,
+                [
+                    'team_ids' => $teamIds,
+                    'canonical_ids' => $record['canonical_ids'],
+                    'score_tenths' => $record['score_tenths'],
+                ],
+                $limit
+            );
+        }
+
+        usort(
+            $candidates,
+            fn (array $left, array $right): int => $this->compareTripleCandidates(
+                $left,
+                $right
+            )
+        );
+
+        return $candidates;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $heap
+     * @param  array<string, mixed>  $candidate
+     */
+    private function addTripleCandidate(
+        array &$heap,
+        array $candidate,
+        int $limit
+    ): void {
+        if (count($heap) < $limit) {
+            $heap[] = $candidate;
+            $this->siftTripleCandidateUp($heap, count($heap) - 1);
+
+            return;
+        }
+
+        if (
+            $heap === []
+            || $this->compareTripleCandidates($candidate, $heap[0]) >= 0
+        ) {
+            return;
+        }
+
+        $heap[0] = $candidate;
+        $this->siftTripleCandidateDown($heap, 0);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $heap
+     */
+    private function siftTripleCandidateUp(array &$heap, int $index): void
+    {
+        while ($index > 0) {
+            $parent = intdiv($index - 1, 2);
+
+            if (
+                $this->compareTripleCandidates(
+                    $heap[$index],
+                    $heap[$parent]
+                ) <= 0
+            ) {
+                break;
+            }
+
+            [$heap[$index], $heap[$parent]] = [$heap[$parent], $heap[$index]];
+            $index = $parent;
+        }
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $heap
+     */
+    private function siftTripleCandidateDown(array &$heap, int $index): void
+    {
+        $count = count($heap);
+
+        while (true) {
+            $left = $index * 2 + 1;
+            $right = $left + 1;
+            $worst = $index;
+
+            if (
+                $left < $count
+                && $this->compareTripleCandidates(
+                    $heap[$left],
+                    $heap[$worst]
+                ) > 0
+            ) {
+                $worst = $left;
+            }
+
+            if (
+                $right < $count
+                && $this->compareTripleCandidates(
+                    $heap[$right],
+                    $heap[$worst]
+                ) > 0
+            ) {
+                $worst = $right;
+            }
+
+            if ($worst === $index) {
+                break;
+            }
+
+            [$heap[$index], $heap[$worst]] = [$heap[$worst], $heap[$index]];
+            $index = $worst;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $left
+     * @param  array<string, mixed>  $right
+     */
+    private function compareTripleCandidates(array $left, array $right): int
+    {
+        $scoreComparison = $right['score_tenths']
+            <=> $left['score_tenths'];
+
+        if ($scoreComparison !== 0) {
+            return $scoreComparison;
+        }
+
+        foreach ([0, 1, 2] as $index) {
+            $comparison = $left['canonical_ids'][$index]
+                <=> $right['canonical_ids'][$index];
+
+            if ($comparison !== 0) {
+                return $comparison;
+            }
+        }
+
+        return 0;
     }
 
     /**

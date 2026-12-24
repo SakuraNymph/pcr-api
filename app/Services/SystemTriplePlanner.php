@@ -70,116 +70,32 @@ final class SystemTriplePlanner
             ];
         }
 
-        $pairCompatible = [];
-        $neighbors = array_fill(0, $count, []);
-        $difficultyMasks = [];
-        $damageByTeamIndex = [];
-
-        foreach ($teams as $index => $team) {
-            $difficultyMasks[$index] = $this->difficultyMask($team);
-            $damageByTeamIndex[$index] = $this->teamDamage->byDifficulty($team);
-        }
-
-        for ($left = 0; $left < $count - 1; $left++) {
-            for ($right = $left + 1; $right < $count; $right++) {
-                if (! $this->isPairCompatible($teams[$left], $teams[$right])) {
-                    continue;
-                }
-
-                $pairCompatible[$left][$right] = true;
-                $neighbors[$left][] = $right;
-            }
-        }
-
         $records = [];
-        $triangles = 0;
-        $groupRejected = 0;
-        $noCommonDifficulty = 0;
+        $counters = [
+            'triangles' => 0,
+            'group_rejected' => 0,
+            'no_common_difficulty' => 0,
+        ];
         $order = 0;
 
-        for ($first = 0; $first < $count - 2; $first++) {
-            foreach ($neighbors[$first] as $second) {
-                foreach ($neighbors[$second] as $third) {
-                    if ($third <= $second || ! isset($pairCompatible[$first][$third])) {
-                        continue;
-                    }
+        $context = $this->buildEnumerationContext($teams);
 
-                    $triangles++;
-                    $group = [$teams[$first], $teams[$second], $teams[$third]];
-
-                    if (! $this->isRoleOverlapAllowed($group)) {
-                        $groupRejected++;
-
-                        continue;
-                    }
-
-                    $difficultyMask = $difficultyMasks[$first]
-                        & $difficultyMasks[$second]
-                        & $difficultyMasks[$third];
-
-                    if ($difficultyMask === 0 && $requireCommonDifficulty) {
-                        $noCommonDifficulty++;
-
-                        continue;
-                    }
-
-                    $groupById = [];
-                    $indexById = [];
-
-                    foreach ([$first, $second, $third] as $teamIndex) {
-                        $team = $teams[$teamIndex];
-                        $teamId = (int) $team['id'];
-                        $groupById[$teamId] = $team;
-                        $indexById[$teamId] = $teamIndex;
-                    }
-
-                    $teamIds = array_keys($groupById);
-                    sort($teamIds, SORT_NUMERIC);
-                    usort($teamIds, static function (int $left, int $right) use ($groupById): int {
-                        $leftBoss = (int) $groupById[$left]['boss'];
-                        $rightBoss = (int) $groupById[$right]['boss'];
-
-                        return $leftBoss <=> $rightBoss ?: $left <=> $right;
-                    });
-
-                    $bossMask = 0;
-                    $physicalCount = 0;
-                    $magicCount = 0;
-                    $scoreTenths = array_fill(0, 6, 0);
-
-                    foreach ($teamIds as $teamId) {
-                        $team = $groupById[$teamId];
-                        $boss = (int) $team['boss'];
-                        $bossMask += 1 << (($boss - 1) * self::BOSS_BITS);
-                        $multiplier = self::MULTIPLIER_TENTHS[$boss] ?? 0;
-                        $teamDamage = $damageByTeamIndex[$indexById[$teamId]] ?? [];
-
-                        foreach ($scoreTenths as $difficulty => $_) {
-                            $scoreTenths[$difficulty] += (int) (
-                                $teamDamage[$difficulty] ?? 0
-                            ) * $multiplier;
-                        }
-
-                        if ((int) $team['atk_value'] >= 0) {
-                            $physicalCount++;
-                        }
-
-                        if ((int) $team['atk_value'] <= 0) {
-                            $magicCount++;
-                        }
-                    }
-
-                    $records[] = [
-                        'team_ids' => $teamIds,
-                        'scores' => $scoreTenths,
-                        'boss_mask' => $bossMask,
-                        'physical_count' => $physicalCount,
-                        'magic_count' => $magicCount,
-                        '_difficulty_mask' => $difficultyMask,
-                        '_order' => $order++,
-                    ];
-                }
-            }
+        foreach ($this->generateTriangles(
+            $teams,
+            $context,
+            $requireCommonDifficulty,
+            null,
+            $counters
+        ) as $record) {
+            $records[] = [
+                'team_ids' => $record['team_ids'],
+                'scores' => $record['scores'],
+                'boss_mask' => $record['boss_mask'],
+                'physical_count' => $record['physical_count'],
+                'magic_count' => $record['magic_count'],
+                '_difficulty_mask' => $record['difficulty_mask'],
+                '_order' => $order++,
+            ];
         }
 
         usort($records, static function (array $left, array $right): int {
@@ -234,13 +150,218 @@ final class SystemTriplePlanner
             'groups' => $groups,
             'stats' => [
                 'theoretical' => $theoretical,
-                'triangles' => $triangles,
-                'pair_rejected' => $theoretical - $triangles,
-                'group_rejected' => $groupRejected,
-                'no_common_difficulty' => $noCommonDifficulty,
+                'triangles' => $counters['triangles'],
+                'pair_rejected' => $theoretical - $counters['triangles'],
+                'group_rejected' => $counters['group_rejected'],
+                'no_common_difficulty' => $counters['no_common_difficulty'],
                 'accepted' => $accepted,
             ],
         ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $snapshots
+     * @return \Generator<int, array{
+     *     team_ids: array<int, int>,
+     *     canonical_ids: array<int, int>,
+     *     score_tenths: int
+     * }>
+     */
+    public function enumerate(
+        array $snapshots,
+        int $difficulty,
+        bool $requireCommonDifficulty = false
+    ): \Generator {
+        $teams = array_values($snapshots);
+
+        if (count($teams) < 3) {
+            return;
+        }
+
+        $context = $this->buildEnumerationContext($teams);
+        $counters = [
+            'triangles' => 0,
+            'group_rejected' => 0,
+            'no_common_difficulty' => 0,
+        ];
+
+        foreach ($this->generateTriangles(
+            $teams,
+            $context,
+            $requireCommonDifficulty,
+            $difficulty,
+            $counters
+        ) as $record) {
+            yield [
+                'team_ids' => $record['team_ids'],
+                'canonical_ids' => $record['canonical_ids'],
+                'score_tenths' => $record['score_tenths'],
+            ];
+        }
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $teams
+     * @return array{
+     *     pair_compatible: array<int, array<int, bool>>,
+     *     neighbors: array<int, array<int, int>>,
+     *     difficulty_masks: array<int, int>,
+     *     damage_by_team_index: array<int, array<int, int>>
+     * }
+     */
+    private function buildEnumerationContext(array $teams): array
+    {
+        $count = count($teams);
+        $pairCompatible = [];
+        $neighbors = array_fill(0, $count, []);
+        $difficultyMasks = [];
+        $damageByTeamIndex = [];
+
+        foreach ($teams as $index => $team) {
+            $difficultyMasks[$index] = $this->difficultyMask($team);
+            $damageByTeamIndex[$index] = $this->teamDamage->byDifficulty($team);
+        }
+
+        for ($left = 0; $left < $count - 1; $left++) {
+            for ($right = $left + 1; $right < $count; $right++) {
+                if (! $this->isPairCompatible($teams[$left], $teams[$right])) {
+                    continue;
+                }
+
+                $pairCompatible[$left][$right] = true;
+                $neighbors[$left][] = $right;
+            }
+        }
+
+        return [
+            'pair_compatible' => $pairCompatible,
+            'neighbors' => $neighbors,
+            'difficulty_masks' => $difficultyMasks,
+            'damage_by_team_index' => $damageByTeamIndex,
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $teams
+     * @param  array{
+     *     pair_compatible: array<int, array<int, bool>>,
+     *     neighbors: array<int, array<int, int>>,
+     *     difficulty_masks: array<int, int>,
+     *     damage_by_team_index: array<int, array<int, int>>
+     * }  $context
+     * @param  array{triangles: int, group_rejected: int, no_common_difficulty: int}  $counters
+     * @return \Generator<int, array<string, mixed>>
+     */
+    private function generateTriangles(
+        array $teams,
+        array $context,
+        bool $requireCommonDifficulty,
+        ?int $scoreDifficulty,
+        array &$counters
+    ): \Generator {
+        $count = count($teams);
+
+        for ($first = 0; $first < $count - 2; $first++) {
+            foreach ($context['neighbors'][$first] as $second) {
+                foreach ($context['neighbors'][$second] as $third) {
+                    if (
+                        $third <= $second
+                        || ! isset($context['pair_compatible'][$first][$third])
+                    ) {
+                        continue;
+                    }
+
+                    $counters['triangles']++;
+                    $group = [$teams[$first], $teams[$second], $teams[$third]];
+
+                    if (! $this->isRoleOverlapAllowed($group)) {
+                        $counters['group_rejected']++;
+
+                        continue;
+                    }
+
+                    $difficultyMask = $context['difficulty_masks'][$first]
+                        & $context['difficulty_masks'][$second]
+                        & $context['difficulty_masks'][$third];
+
+                    if ($difficultyMask === 0 && $requireCommonDifficulty) {
+                        $counters['no_common_difficulty']++;
+
+                        continue;
+                    }
+
+                    $groupById = [];
+                    $indexById = [];
+
+                    foreach ([$first, $second, $third] as $teamIndex) {
+                        $team = $teams[$teamIndex];
+                        $teamId = (int) $team['id'];
+                        $groupById[$teamId] = $team;
+                        $indexById[$teamId] = $teamIndex;
+                    }
+
+                    $teamIds = array_keys($groupById);
+                    sort($teamIds, SORT_NUMERIC);
+                    usort($teamIds, static function (int $left, int $right) use ($groupById): int {
+                        $leftBoss = (int) $groupById[$left]['boss'];
+                        $rightBoss = (int) $groupById[$right]['boss'];
+
+                        return $leftBoss <=> $rightBoss ?: $left <=> $right;
+                    });
+                    $canonicalIds = $teamIds;
+                    sort($canonicalIds, SORT_NUMERIC);
+
+                    $bossMask = 0;
+                    $physicalCount = 0;
+                    $magicCount = 0;
+                    $scores = $scoreDifficulty === null
+                        ? array_fill(0, 6, 0)
+                        : null;
+                    $scoreTenths = $scoreDifficulty === null
+                        ? null
+                        : 0;
+
+                    foreach ($teamIds as $teamId) {
+                        $team = $groupById[$teamId];
+                        $boss = (int) $team['boss'];
+                        $bossMask += 1 << (($boss - 1) * self::BOSS_BITS);
+                        $multiplier = self::MULTIPLIER_TENTHS[$boss] ?? 0;
+                        $teamDamage = $context['damage_by_team_index'][$indexById[$teamId]] ?? [];
+
+                        if ($scoreDifficulty === null) {
+                            foreach ($scores as $difficulty => $_) {
+                                $scores[$difficulty] += (int) (
+                                    $teamDamage[$difficulty] ?? 0
+                                ) * $multiplier;
+                            }
+                        } else {
+                            $scoreTenths += (int) (
+                                $teamDamage[$scoreDifficulty] ?? 0
+                            ) * $multiplier;
+                        }
+
+                        if ((int) $team['atk_value'] >= 0) {
+                            $physicalCount++;
+                        }
+
+                        if ((int) $team['atk_value'] <= 0) {
+                            $magicCount++;
+                        }
+                    }
+
+                    yield [
+                        'team_ids' => $teamIds,
+                        'canonical_ids' => $canonicalIds,
+                        'scores' => $scores,
+                        'score_tenths' => $scoreTenths,
+                        'boss_mask' => $bossMask,
+                        'physical_count' => $physicalCount,
+                        'magic_count' => $magicCount,
+                        'difficulty_mask' => $difficultyMask,
+                    ];
+                }
+            }
+        }
     }
 
     private function ensureMinimumMemoryLimit(): void
