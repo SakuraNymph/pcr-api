@@ -39,6 +39,8 @@ final class SystemTriplePlanner
         bool $requireCommonDifficulty = true
     ): array
     {
+        $this->ensureMinimumMemoryLimit();
+
         $teams = array_values($snapshots);
         $count = count($teams);
         $theoretical = $count >= 3
@@ -239,6 +241,28 @@ final class SystemTriplePlanner
                 'accepted' => $accepted,
             ],
         ];
+    }
+
+    private function ensureMinimumMemoryLimit(): void
+    {
+        $limit = trim((string) ini_get('memory_limit'));
+
+        if ($limit === '' || $limit === '-1') {
+            return;
+        }
+
+        $unit = strtolower(substr($limit, -1));
+        $value = (int) $limit;
+        $bytes = match ($unit) {
+            'g' => $value * 1024 * 1024 * 1024,
+            'm' => $value * 1024 * 1024,
+            'k' => $value * 1024,
+            default => $value,
+        };
+
+        if ($bytes > 0 && $bytes < 512 * 1024 * 1024) {
+            @ini_set('memory_limit', '512M');
+        }
     }
 
     /**
